@@ -1,0 +1,33 @@
+:root {
+  /* базовая палитра (перезаписывается настройками) */
+  --bg: #08080c;
+  --bg-2: #111116;
+  --bg-3: #16161d;
+  --text: #f2f2f5;
+  --text-2: #9a9aa6;
+  --accent: #ff4ecd;
+  --accent-2: #8b5cf6;
+
+  --border: color-mix(in srgb, var(--text) 9%, transparent);
+  --badge: #ffd54a;
+  --badge-18: #ff4d8d;
+  --badge-4k: #8b5cf6;
+
+  --radius: 14px;
+  --radius-lg: 22px;
+  --card-w: 190px;
+  --hero-h: 520px;
+  --blur-px: 18px;
+  --glass: 0.6;
+  --gap: 14px;
+  --font-scale: 1;
+  --font: system-ui, "Segoe UI Variable Display", "Segoe UI", Roboto, Arial, sans-serif;
+
+  --shadow: 0 14px 44px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 4px 18px rgba(0, 0, 0, 0.35);
+  --accent-grad: linear-gradient(135deg, var(--accent), var(--accent-2));
+  --titlebar-h: 40px;
+  --nav-h: 64px;
+  --bg-image: none;
+  --bg-image-opacity: 0.2;
+}
