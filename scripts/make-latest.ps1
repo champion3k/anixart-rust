@@ -29,4 +29,4 @@ $manifest = [ordered]@{
 $out = Join-Path $root "src-tauri\target\release\bundle\nsis\latest.json"
 $manifest | ConvertTo-Json -Depth 6 | Set-Content $out -Encoding UTF8
 Write-Output "latest.json: $out"
-Write-Output "Загрузи в релиз v$version: $($setup.Name), $($setup.Name).sig, latest.json"
+Write-Output "Загрузи в релиз v${version}: $($setup.Name), $($setup.Name).sig, latest.json"
