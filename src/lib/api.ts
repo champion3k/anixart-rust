@@ -263,6 +263,24 @@ export async function apiSignIn(login: string, password: string): Promise<SignIn
   return invokeT<SignInResult>("api_sign_in", { login, password });
 }
 
+/** вход по токену соцсети: vk | google | telegram | yandex */
+export async function apiOauthSignIn(provider: string, token: string): Promise<SignInResult> {
+  if (!inTauri) throw new Error("только в приложении");
+  return invokeT<SignInResult>("api_oauth_sign_in", { provider, token });
+}
+
+/** открыть окно входа VK (токен придёт событием oauth-vk) */
+export async function apiOauthVk(): Promise<void> {
+  if (!inTauri) throw new Error("только в приложении");
+  return invokeT<void>("api_oauth_vk");
+}
+
+/** открыть Google OAuth (id_token придёт событием oauth-google) */
+export async function apiOauthGoogle(): Promise<void> {
+  if (!inTauri) throw new Error("только в приложении");
+  return invokeT<void>("api_oauth_google");
+}
+
 export async function apiSignOut(): Promise<void> {
   if (!inTauri) return;
   return invokeT<void>("api_sign_out");
@@ -383,6 +401,112 @@ export async function apiVpnStop(): Promise<void> {
 export async function apiSetAdblock(on: boolean): Promise<void> {
   if (!inTauri) return;
   return invokeT<void>("api_set_adblock", { enabled: on });
+}
+
+/* ── система ── */
+
+export async function apiAutostartGet(): Promise<boolean> {
+  if (!inTauri) return false;
+  return invokeT<boolean>("api_autostart_get");
+}
+
+export async function apiAutostartSet(enabled: boolean): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_autostart_set", { enabled });
+}
+
+export async function apiCloseToTray(): Promise<boolean> {
+  if (!inTauri) return false;
+  return invokeT<boolean>("api_close_to_tray");
+}
+
+export async function apiSetCloseToTray(enabled: boolean): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_set_close_to_tray", { enabled });
+}
+
+/* ── внешний плеер ── */
+
+export interface ExternalPlayer {
+  id: string;
+  label: string;
+  path: string;
+}
+
+export async function apiExternalPlayers(): Promise<ExternalPlayer[]> {
+  if (!inTauri) return [];
+  return invokeT<ExternalPlayer[]>("api_external_players");
+}
+
+export async function apiExternalOpen(o: {
+  player: string;
+  url: string;
+  start?: number;
+  referer?: string;
+  userAgent?: string;
+}): Promise<void> {
+  if (!inTauri) throw new Error("только в приложении");
+  return invokeT<void>("api_external_open", {
+    player: o.player,
+    url: o.url,
+    start: o.start ?? null,
+    referer: o.referer ?? null,
+    userAgent: o.userAgent ?? null,
+  });
+}
+
+/* ── Discord Rich Presence ── */
+
+export interface DiscordPresence {
+  title: string;
+  episode: string;
+  position: number;
+  duration: number;
+  poster?: string | null;
+  paused: boolean;
+  url?: string | null;
+}
+
+export async function apiDiscordSet(payload: DiscordPresence): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_discord_set", { payload });
+}
+
+export async function apiDiscordClear(): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_discord_clear");
+}
+
+export async function apiDiscordBrowsing(page: string): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_discord_browsing", { page });
+}
+
+export async function apiDiscordStatus(): Promise<boolean> {
+  if (!inTauri) return false;
+  return invokeT<boolean>("api_discord_status");
+}
+
+export async function apiDiscordEnabled(enabled: boolean): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_discord_enabled", { enabled });
+}
+
+/* ── обновления ── */
+
+export async function apiUpdateCheck(): Promise<string | null> {
+  if (!inTauri) return null;
+  return invokeT<string | null>("api_update_check");
+}
+
+export async function apiUpdateInstall(): Promise<void> {
+  if (!inTauri) return;
+  return invokeT<void>("api_update_install");
+}
+
+export async function apiTakeDeeplink(): Promise<string | null> {
+  if (!inTauri) return null;
+  return invokeT<string | null>("api_take_deeplink");
 }
 
 /** Безопасный GET-прокси к API (allowlist в Rust) */
@@ -508,6 +632,7 @@ export async function apiDlStart(o: {
   position: number;
   url: string;
   iframe: boolean;
+  provider?: "kodik" | "aniboom" | "direct";
 }): Promise<number> {
   if (!inTauri) return 0;
   return invokeT<number>("api_dl_start", o);

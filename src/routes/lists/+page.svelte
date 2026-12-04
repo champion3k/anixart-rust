@@ -1,13 +1,9 @@
 <script lang="ts">
-  import { apiFavorites, apiHistory, apiListPage, apiSignIn, apiSignOut, inTauri } from "$lib/api";
+  import { apiFavorites, apiHistory, apiListPage, apiSignOut } from "$lib/api";
   import type { Release } from "$lib/types";
   import { auth } from "$lib/stores/auth.svelte";
+  import { img } from "$lib/images";
   import Card from "$lib/components/Card.svelte";
-
-  let login = $state("");
-  let password = $state("");
-  let busy = $state(false);
-  let error = $state<string | null>(null);
 
   type Tab = "watching" | "plans" | "completed" | "dropped" | "hold" | "favorites" | "history";
   const TABS: { id: Tab; label: string; status?: number }[] = [
@@ -24,34 +20,22 @@
   let items = $state<Release[]>([]);
   let tabLoading = $state(false);
   let tabError = $state<string | null>(null);
+  let bg = $state<string[]>([]);
 
-  const codes: Record<number, string> = {
-    1: "Неверный логин или пароль",
-    3: "Аккаунт заблокирован",
-    4: "Слишком много попыток, попробуйте позже",
-  };
-
-  async function submit(e: SubmitEvent) {
-    e.preventDefault();
-    if (!login || !password || busy) return;
-    busy = true;
-    error = null;
+  $effect(() => {
     try {
-      const res = await apiSignIn(login.trim(), password);
-      if (res.code === 0) {
-        auth.setProfile(
-          res.profile?.login ?? login.trim(),
-          res.profile?.id ?? null,
-          res.profile?.avatar ?? null
-        );
-        void switchTab(tab);
-      } else {
-        error = codes[res.code] ?? `Код ошибки: ${res.code}`;
+      const raw = localStorage.getItem("anix.auth.posters");
+      const list = raw ? (JSON.parse(raw) as unknown) : [];
+      if (Array.isArray(list)) {
+        bg = list.filter((x): x is string => typeof x === "string" && x.length > 0).slice(0, 7);
       }
-    } catch (e) {
-      error = String(e);
+    } catch {
+      /* ignore */
     }
-    busy = false;
+  });
+
+  function openAuth() {
+    window.dispatchEvent(new CustomEvent("anix:login"));
   }
 
   async function logout() {
@@ -119,7 +103,12 @@
         <button class="pill accent" onclick={() => { loadedTabs.delete(tab); void switchTab(tab); }}>Повторить</button>
       </div>
     {:else if items.length === 0}
-      <p class="empty">Пусто</p>
+      <div class="glass emptybox">
+        <div class="emptyicon">✦</div>
+        <b>В этом списке пока пусто</b>
+        <p>{tab === "history" ? "Посмотри несколько серий — история появится здесь." : "Добавь тайтл из каталога, и он появится в этом списке."}</p>
+        <a class="pill accent" href="/catalog">Открыть каталог</a>
+      </div>
     {:else}
       <div class="grid">
         {#each items as r (r.id)}
@@ -128,25 +117,31 @@
       </div>
     {/if}
   {:else}
-    <form class="glass card" onsubmit={submit}>
-      <h2>Вход</h2>
-      <p class="sub">Аккаунт Anixart. Токен хранится только на этом устройстве.</p>
-      <label>
-        <span>Логин</span>
-        <input type="text" autocomplete="username" bind:value={login} />
-      </label>
-      <label>
-        <span>Пароль</span>
-        <input type="password" autocomplete="current-password" bind:value={password} />
-      </label>
-      {#if error}<div class="err">{error}</div>{/if}
-      <button class="pill accent" type="submit" disabled={busy}>
-        {busy ? "Входим…" : "Войти"}
-      </button>
-      {#if !inTauri}
-        <p class="hint">Вне Tauri вход недоступен (демо-режим).</p>
-      {/if}
-    </form>
+    <div class="guest">
+      <div class="guest-copy">
+        <div class="eyebrow">Anixart · синхронизация</div>
+        <h2>Твоя библиотека аниме</h2>
+        <p class="lead">Смотри, отмечай серии и собирай списки — прогресс сохранится в аккаунте Anixart и будет доступен на других устройствах.</p>
+        <div class="features">
+          <div class="feature"><b>Смотрю</b><span>Продолжай с того же места</span></div>
+          <div class="feature"><b>В планах</b><span>Список на будущее</span></div>
+          <div class="feature"><b>История</b><span>Всё, что уже посмотрел</span></div>
+          <div class="feature"><b>Избранное</b><span>Любимые тайтлы</span></div>
+        </div>
+        <div class="actions">
+          <button class="pill accent" type="button" onclick={openAuth}>Войти в Anixart</button>
+          <a class="pill ghost" href="/catalog">Открыть каталог</a>
+        </div>
+        <p class="note">Токен хранится только на этом устройстве. Можно продолжить без входа — списки будут доступны после авторизации.</p>
+      </div>
+      <div class="posters" aria-hidden="true">
+        {#each Array(6) as _, i (i)}
+          <div class="poster" style="--i:{i}; --img:url('{bg[i] ? img(bg[i]) : ""}')">
+            {#if !bg[i]}<span>✦</span>{/if}
+          </div>
+        {/each}
+      </div>
+    </div>
   {/if}
 </div>
 
@@ -268,5 +263,130 @@
   .empty {
     color: var(--text-2);
     padding: 40px 0;
+  }
+  .guest {
+    display: grid;
+    grid-template-columns: minmax(0, 1.1fr) minmax(280px, 0.9fr);
+    gap: 34px;
+    align-items: center;
+    min-height: 520px;
+    padding: 8px 0 20px;
+  }
+  .guest-copy {
+    max-width: 560px;
+  }
+  .eyebrow {
+    color: var(--accent);
+    font-size: 0.74em;
+    font-weight: 800;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+    margin-bottom: 10px;
+  }
+  .guest h2 {
+    font-size: 2.1em;
+    line-height: 1.1;
+    margin: 0 0 12px;
+  }
+  .lead {
+    color: var(--text-2);
+    font-size: 0.95em;
+    line-height: 1.55;
+    max-width: 520px;
+  }
+  .features {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+    margin: 22px 0;
+  }
+  .feature {
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    background: color-mix(in srgb, var(--text) 4%, transparent);
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .feature b {
+    font-size: 0.92em;
+  }
+  .feature span {
+    color: var(--text-2);
+    font-size: 0.78em;
+  }
+  .actions {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .actions .pill {
+    padding: 11px 20px;
+  }
+  .note {
+    margin: 16px 0 0;
+    color: var(--text-2);
+    font-size: 0.76em;
+    line-height: 1.45;
+  }
+  .posters {
+    position: relative;
+    height: 460px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    transform: rotate(-5deg);
+  }
+  .poster {
+    border-radius: 14px;
+    min-height: 150px;
+    background: var(--img) center / cover no-repeat, linear-gradient(140deg, color-mix(in srgb, var(--accent) 25%, #15151c), #101017);
+    border: 1px solid color-mix(in srgb, var(--text) 10%, transparent);
+    box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
+    transform: translateY(calc((var(--i) - 2) * 14px));
+    display: grid;
+    place-items: center;
+    color: color-mix(in srgb, var(--text) 25%, transparent);
+    font-size: 2em;
+  }
+  .poster:nth-child(2n) {
+    transform: translateY(calc((var(--i) - 1) * 10px)) rotate(3deg);
+  }
+  .poster:nth-child(3n) {
+    grid-row: span 2;
+  }
+  .emptybox {
+    margin-top: 8px;
+    padding: 30px;
+    border-radius: var(--radius);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+    max-width: 520px;
+  }
+  .emptyicon {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--accent) 16%, transparent);
+    color: var(--accent);
+    font-size: 1.2em;
+  }
+  .emptybox p {
+    margin: 0 0 6px;
+    color: var(--text-2);
+    font-size: 0.86em;
+  }
+  @media (max-width: 860px) {
+    .guest {
+      grid-template-columns: 1fr;
+    }
+    .posters {
+      display: none;
+    }
   }
 </style>

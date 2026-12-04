@@ -8,14 +8,19 @@
     apiDlList,
     apiDlOffline,
     apiDlStart,
+    apiDiscordClear,
+    apiDiscordSet,
     apiEpisodeTypes,
     apiEpisodes,
+    apiExternalOpen,
+    apiExternalPlayers,
     apiKodikResolve,
     apiMarkWatched,
     apiPlayerMap,
     apiRelease,
     inTauri,
     type DownloadJob,
+    type ExternalPlayer,
   } from "$lib/api";
   import {
     title,
@@ -30,15 +35,20 @@
   import {
     clampRate,
     fmtTime,
+    HOTKEY_DEFAULTS,
+    HOTKEY_ITEMS,
+    keyLabel,
     load as loadPSettings,
     save as savePSettings,
     tcClear,
     tcGet,
     tcSave,
+    type PlayerHotkey,
     type PlayerSettings,
   } from "$lib/player/settings.svelte";
   import Controls from "$lib/components/player/Controls.svelte";
-  import { startA4k, targetHeight as a4kHeight, type A4kSession } from "$lib/player/anime4k";
+  import ProgressRing from "$lib/components/ProgressRing.svelte";
+  import { A4K_INTENSITY, startA4k, targetHeight as a4kHeight, type A4kSession } from "$lib/player/anime4k";
   import { probeWebGpuAvailable } from "$lib/player/webgpu";
   import { Surround, SURROUND_LABELS, EQ_BANDS, type SurroundMode } from "$lib/player/surround";
 
@@ -74,6 +84,13 @@
   let skipMarks = $state<SkipMarks | null>(null);
   let alwaysOnTop = $state(false);
   let settingsOpen = $state(false);
+  let menu = $state<"main" | "quality" | "a4k" | "aspect" | "sound" | "eq" | "speed" | "playback">("main");
+  const A4K_LABELS: Record<string, string> = {
+    off: "Выкл", sharp: "Чёткость", balance: "Баланс", clean: "Очистка",
+    sharpPlus: "Чёткость+", balancePlus: "Баланс+", cleanPlus: "Очистка+",
+  };
+  const A4K_RES_OPTS: [string, string][] = [["auto", "Авто"], ["1080", "1080p"], ["1440", "2K"], ["2160", "4K"]];
+  const qualityLabel = $derived(quality === "auto" || !quality ? "Авто" : `${quality}p`);
   let resolving = $state(false);
   let resumePrompt = $state<{ sec: number } | null>(null);
   let nextCountdown = $state<number | null>(null);
@@ -82,6 +99,19 @@
   let a4kBusy = $state(false);
   let a4kActive = $state(false);
   let a4kTick = $state(0);
+  let extPlayers = $state<ExternalPlayer[]>([]);
+  let capturing = $state<PlayerHotkey | null>(null);
+  let stats = $state({
+    res: "—",
+    codec: "—",
+    quality: "—",
+    bitrate: "—",
+    buf: "0.0 с",
+    dropped: 0,
+    frames: 0,
+    mode: "—",
+    speed: "1.00×",
+  });
   const surround = new Surround();
 
   /* ── aniboom ── */
@@ -91,6 +121,7 @@
   let abEpisodesCount = $state(0);
   let abEpisode = $state(1);
   let abStream = $state<AniboomStream | null>(null);
+  let modeSwitching = false;
 
   /* ── загрузки ── */
   let dlJobs = $state<DownloadJob[]>([]);
@@ -159,7 +190,18 @@
         const HlsMod = (await import("hls.js")).default;
         if (myGen !== hlsGen) return;
         if (HlsMod.isSupported()) {
-          const hls = new HlsMod({ enableWorker: true });
+          const startPos = opts?.resumeSec && opts.resumeSec > 0 ? opts.resumeSec : 0;
+          const hls = new HlsMod({ enableWorker: true, startPosition: startPos });
+          const applyStart = () => {
+            if (myGen !== hlsGen) return;
+            const d = el.duration;
+            if (!Number.isFinite(d) || d <= 0) return;
+            if (opts?.resumeSec && opts.resumeSec < d * 0.9) {
+              el.currentTime = Math.min(opts.resumeSec, Math.max(0, d - 5));
+            } else {
+              el.currentTime = 0;
+            }
+          };
           hls.on(HlsMod.Events.MANIFEST_PARSED, () => {
             if (myGen !== hlsGen) return;
             const byH = new Map<string, number>();
@@ -171,9 +213,8 @@
               }
             });
             qualities = [...byH.keys()];
-            if (opts?.resumeSec && Number.isFinite(el.duration) && el.duration > 0) {
-              el.currentTime = Math.min(opts.resumeSec, el.duration - 5);
-            }
+            applyStart();
+            el.addEventListener("loadedmetadata", applyStart, { once: true });
             el.play().catch(() => {});
           });
           hls.on(HlsMod.Events.ERROR, (_: any, data: any) => {
@@ -198,7 +239,8 @@
     if (opts?.resumeSec) {
       el.addEventListener("loadedmetadata", () => {
         if (myGen !== hlsGen) return;
-        if (Number.isFinite(el.duration) && el.duration > 0) el.currentTime = Math.min(opts.resumeSec!, el.duration - 5);
+        if (Number.isFinite(el.duration) && el.duration > 0)
+          el.currentTime = opts.resumeSec! > el.duration * 0.9 ? 0 : Math.min(opts.resumeSec!, Math.max(0, el.duration - 5));
       }, { once: true });
     }
     el.play().catch(() => {});
@@ -280,6 +322,12 @@
     try {
       if (!release) release = await apiRelease(releaseId);
       players = await apiPlayerMap(releaseId);
+      apiExternalPlayers()
+        .then((list) => {
+          extPlayers = list;
+          if (!ps.externalPlayer && list[0]) setPs({ externalPlayer: list[0].id });
+        })
+        .catch(() => {});
       if (!players.length) throw new Error("У этого тайтла нет эпизодов");
 
       let idx = 0;
@@ -363,10 +411,16 @@
   /* ── aniboom ── */
   async function enableAniboom() {
     if (!aniboomId) return;
-    mode = "aniboom";
-    abVoiceIdx = 0;
-    abEpisode = 1;
-    await loadAniboomVoices();
+    modeSwitching = true;
+    try {
+      mode = "aniboom";
+      abVoiceIdx = 0;
+      abEpisode = 1;
+      abStream = null;
+      await loadAniboomVoices();
+    } finally {
+      modeSwitching = false;
+    }
   }
 
   async function loadAniboomVoices() {
@@ -426,17 +480,81 @@
     const iframe = mode === "api" ? !!current?.iframe : true;
     if (!url) return;
     try {
+      let dlUrl = url;
+      let dlIframe = iframe;
+      let provider: "kodik" | "aniboom" | "direct" = iframe ? "kodik" : "direct";
+      if (mode === "aniboom") {
+        const stream = await apiAniboomStream(url);
+        dlUrl = stream.hls_url;
+        dlIframe = false;
+        provider = "aniboom";
+      }
       await apiDlStart({
         releaseId,
         releaseTitle: title(release),
         episodeName: name ?? "серия",
         position: mode === "api" ? (current?.position ?? 0) : abEpisode,
-        url,
-        iframe,
+        url: dlUrl,
+        iframe: dlIframe,
+        provider,
       });
       await pollDl();
     } catch (e) {
       error = String(e);
+    }
+  }
+
+  /* ── внешний плеер ── */
+  async function copyStream() {
+    if (!videoUrl) {
+      error = "Сначала включи наш плеер для этой серии";
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(videoUrl);
+    } catch (e) {
+      error = String((e as Error)?.message ?? e);
+    }
+  }
+
+  function grabFrame() {
+    const v = videoEl;
+    if (!v || !v.videoWidth) {
+      error = "Кадр ещё не готов";
+      return;
+    }
+    const c = document.createElement("canvas");
+    c.width = v.videoWidth;
+    c.height = v.videoHeight;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.drawImage(v, 0, 0);
+    const a = document.createElement("a");
+    a.href = c.toDataURL("image/png");
+    a.download = `anix-${releaseId}-${Date.now()}.png`;
+    a.click();
+  }
+
+  async function openExternal() {
+    if (sourceKind !== "video" || !videoUrl) {
+      error = "Сначала включи наш плеер для этой серии";
+      return;
+    }
+    const p = extPlayers.find((x) => x.id === ps.externalPlayer) ?? extPlayers[0];
+    if (!p) {
+      error = "mpv, VLC или PotPlayer не найдены";
+      return;
+    }
+    try {
+      await apiExternalOpen({
+        player: p.id,
+        url: videoUrl,
+        start: currentTime,
+        referer: mode === "api" ? (current?.url ?? undefined) : "https://animego.me/",
+        userAgent: navigator.userAgent,
+      });
+    } catch (e) {
+      error = String((e as Error)?.message ?? e);
     }
   }
 
@@ -596,7 +714,7 @@
 
     if (resumePrompt && currentTime > 30) resumePrompt = null;
 
-    if (currentTime > 3 && duration > 0) {
+    if (currentTime > 3 && duration > 0 && !modeSwitching) {
       const now = Date.now();
       if (now - lastSave > 15000) {
         lastSave = now;
@@ -629,61 +747,129 @@
 
   /* хоткеи */
   function onKeydown(e: KeyboardEvent) {
+    if (capturing) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code !== "Escape") {
+        setPs({ keys: { ...ps.keys, [capturing]: e.code } });
+      }
+      capturing = null;
+      return;
+    }
     const tag = (e.target as HTMLElement)?.tagName;
     if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
     if (sourceKind !== "video") return;
-    switch (e.code) {
-      case "Escape":
-        if (fullscreen) void onFullscreen();
-        break;
-      case "Space":
-        e.preventDefault();
+    if (e.code === "Escape") {
+      if (fullscreen) void onFullscreen();
+      return;
+    }
+    const action = (Object.keys(ps.keys) as PlayerHotkey[]).find((k) => ps.keys[k] === e.code);
+    if (!action) return;
+    e.preventDefault();
+    switch (action) {
+      case "playPause":
         togglePlay();
         break;
-      case "ArrowLeft":
-        e.preventDefault();
+      case "seekBack":
         onSeekBy(-ps.seekSeconds);
         break;
-      case "ArrowRight":
-        e.preventDefault();
+      case "seekForward":
         onSeekBy(ps.seekSeconds);
         break;
-      case "KeyX":
+      case "rewind":
         onSeekBy(-ps.rewindSeconds);
         break;
-      case "ArrowUp":
-        e.preventDefault();
-        ps.volume = Math.min(100, ps.volume + 5);
-        savePSettings(ps);
+      case "volumeUp":
+        setPs({ volume: Math.min(100, ps.volume + 5) });
         break;
-      case "ArrowDown":
-        e.preventDefault();
-        ps.volume = Math.max(0, ps.volume - 5);
-        savePSettings(ps);
+      case "volumeDown":
+        setPs({ volume: Math.max(0, ps.volume - 5) });
         break;
-      case "KeyM":
-        ps.muted = !ps.muted;
-        savePSettings(ps);
+      case "mute":
+        setPs({ muted: !ps.muted });
         break;
-      case "KeyF":
+      case "fullscreen":
         void onFullscreen();
         break;
-      case "KeyP":
+      case "alwaysOnTop":
         void onAlwaysOnTop();
         break;
-      case "KeyN":
+      case "next":
         if (hasNext()) onNext();
         break;
-      default:
-        return;
+      case "stats":
+        setPs({ stats: !ps.stats });
+        break;
     }
   }
 
   function onWheelRate(e: WheelEvent) {
-    if (!e.ctrlKey) return;
+    if (!e.ctrlKey || !ps.wheelSpeed) return;
     e.preventDefault();
     onRate(ps.rate + (e.deltaY < 0 ? 0.05 : -0.05));
   }
+
+  function refreshStats() {
+    const v = videoEl;
+    if (!v) return;
+    const hls = hlsInstance;
+    const lv = hls?.levels?.[hls.currentLevel >= 0 ? hls.currentLevel : hls.loadLevel];
+    const q = v.getVideoPlaybackQuality?.();
+    const ahead =
+      v.buffered.length > 0
+        ? Math.max(0, v.buffered.end(v.buffered.length - 1) - v.currentTime)
+        : 0;
+    stats = {
+      res: a4kActive && canvasEl ? `${canvasEl.width}×${canvasEl.height}` : `${v.videoWidth}×${v.videoHeight}`,
+      codec: lv?.videoCodec ?? "—",
+      quality: lv?.height ? `${lv.height}p${hls?.autoLevelEnabled ? " авто" : ""}` : qualityLabel,
+      bitrate: lv?.bitrate ? `${(lv.bitrate / 1_000_000).toFixed(2)} Мбит/с` : "—",
+      buf: `${ahead.toFixed(1)} с`,
+      dropped: q?.droppedVideoFrames ?? 0,
+      frames: q?.totalVideoFrames ?? 0,
+      mode: a4kActive ? `Anime4K · ${ps.a4kIntensity}` : "WebView2",
+      speed: `${ps.rate.toFixed(2)}×`,
+    };
+  }
+
+  $effect(() => {
+    if (!ps.stats) return;
+    refreshStats();
+    const t = setInterval(refreshStats, 500);
+    return () => clearInterval(t);
+  });
+
+  function pushDiscord() {
+    if (!release || !ps.discordRpc) return;
+    const v = videoEl;
+    const ep = mode === "aniboom" ? `Серия ${abEpisode}` : current?.name ?? label ?? "Серия";
+    void apiDiscordSet({
+      title: title(release),
+      episode: ep,
+      position: v?.currentTime ?? 0,
+      duration: Number.isFinite(v?.duration) ? v!.duration : 0,
+      poster: release.image ?? null,
+      paused,
+      url: `https://anixart.tv/release/${releaseId}`,
+    });
+  }
+
+  $effect(() => {
+    void release?.id;
+    void label;
+    void paused;
+    void mode;
+    if (!ps.discordRpc) {
+      void apiDiscordClear();
+      return;
+    }
+    pushDiscord();
+    const t = setInterval(pushDiscord, 20000);
+    return () => {
+      clearInterval(t);
+      void apiDiscordClear();
+    };
+  });
 
   $effect(() => {
     if (videoEl) {
@@ -701,7 +887,7 @@
       if (hlsInstance?.levels?.length) {
         hlsInstance.currentLevel = hlsInstance.levels.length - 1;
       }
-      setPs({ a4k: "balance", a4kRes: "2160" });
+      setPs({ a4k: "balance", a4kRes: "2160", a4kIntensity: "optimal" });
     }
   }
 
@@ -713,6 +899,8 @@
     const cv = canvasEl;
     if (!el || !cv) return;
     const type = ps.a4k;
+    const intensity = ps.a4kIntensity;
+    const th = a4kHeight(ps.a4kRes);
     (async () => {
       a4kSession?.stop();
       a4kSession = null;
@@ -727,7 +915,8 @@
           video: el,
           canvas: cv,
           type,
-          targetHeight: a4kHeight(ps.a4kRes),
+          intensity,
+          targetHeight: th,
           container: el.parentElement,
           fit: ps.fit,
         });
@@ -831,6 +1020,17 @@
         class:a4k-hide={a4kActive}
       ></video>
       <canvas bind:this={canvasEl} class="a4k-canvas" class:on={a4kActive} class:off={!a4kActive}></canvas>
+      {#if ps.stats}
+        <div class="stats glass">
+          <button class="stats-x" onclick={() => setPs({ stats: false })} aria-label="Скрыть статистику">×</button>
+          <div><b>{stats.res}</b> · {stats.quality}</div>
+          <div>кодек: {stats.codec}</div>
+          <div>битрейт: {stats.bitrate}</div>
+          <div>буфер: {stats.buf} · {stats.speed}</div>
+          <div>кадры: {stats.frames} · дропы: {stats.dropped}</div>
+          <div>GPU: {stats.mode}</div>
+        </div>
+      {/if}
       <button class="q4k" class:on={ps.a4k !== "off"} onclick={toggle2160} title="Апскейл до 2160p (Anime4K)">
         2160p
       </button>
@@ -903,60 +1103,132 @@
 
   {#if !loading}
     {#if settingsOpen}
-      <div class="setglass glass">
-        <div class="setrow"><span>Kodik через наш плеер</span><input type="checkbox" checked={ps.preferNative} onchange={(e) => setPs({ preferNative: (e.currentTarget as HTMLInputElement).checked })} /></div>
-        <div class="setrow"><span>Автопереход на следующую</span><input type="checkbox" checked={ps.autoNext} onchange={(e) => setPs({ autoNext: (e.currentTarget as HTMLInputElement).checked })} /></div>
-        <div class="setrow"><span>Шаг перемотки</span>
-          <select value={ps.seekSeconds} onchange={(e) => setPs({ seekSeconds: Number((e.currentTarget as HTMLSelectElement).value) })}>
-            {#each [5, 10, 15, 30, 60] as s (s)}<option value={s}>{s} с</option>{/each}
-          </select>
-        </div>
-        <div class="setrow"><span>«Назад к опенингу»</span>
-          <select value={ps.rewindSeconds} onchange={(e) => setPs({ rewindSeconds: Number((e.currentTarget as HTMLSelectElement).value) })}>
-            {#each [30, 60, 85, 120] as s (s)}<option value={s}>{fmtTime(s)}</option>{/each}
-          </select>
-        </div>
-        <div class="setrow"><span>Anime4K</span>
-          <select bind:value={ps.a4k}>
-            {#each [["off","Выкл"],["sharp","Чёткость"],["balance","Баланс"],["clean","Очистка"],["sharpPlus","Чёткость+"],["balancePlus","Баланс+"],["cleanPlus","Очистка+"]] as [v, l] (v)}
-              <option value={v}>{l}</option>
-            {/each}
-          </select>
-        </div>
-        {#if ps.a4k !== "off"}
-          <div class="setrow"><span>Разрешение</span>
-            <select bind:value={ps.a4kRes}>
-              {#each [["auto","Авто"],["1080","1080p"],["1440","2K"],["2160","4K"]] as [v, l] (v)}
-                <option value={v}>{l}</option>
+      <div class="setglass glass menu-panel" class:sub={menu !== "main"}>
+        {#if menu !== "main"}
+          <div class="subpanel">
+            <div class="subhead">
+              <button class="back" onclick={() => (menu = "main")} aria-label="Назад">←</button>
+              <b>{menu === "quality" ? "Качество" : menu === "a4k" ? "Anime4K" : menu === "aspect" ? "Соотношение сторон" : menu === "sound" ? "Объёмный звук" : menu === "eq" ? "Эквалайзер" : menu === "speed" ? "Скорость" : "Воспроизведение"}</b>
+              <button class="x" onclick={() => (settingsOpen = false)} aria-label="Закрыть">×</button>
+            </div>
+            {#if menu === "quality"}
+              <button class="opt" class:active={quality === "auto"} onclick={() => { onQuality("auto"); menu = "main"; }}>Авто</button>
+              {#each qualities as q (q)}
+                <button class="opt" class:active={quality === q} onclick={() => { onQuality(q); menu = "main"; }}>{q}p</button>
               {/each}
-            </select>
+            {:else if menu === "a4k"}
+              {#each Object.entries(A4K_LABELS) as [v, l] (v)}
+                <button class="opt" class:active={ps.a4k === v} onclick={() => setPs({ a4k: v as any })}>{l}</button>
+              {/each}
+              {#if ps.a4k !== "off"}
+                <div class="sep">Интенсивность</div>
+                {#each A4K_INTENSITY as it (it.id)}
+                  <button class="opt" class:active={ps.a4kIntensity === it.id} onclick={() => setPs({ a4kIntensity: it.id })}>{it.label}</button>
+                {/each}
+                <div class="sep">Разрешение</div>
+                {#each A4K_RES_OPTS as [v, l] (v)}
+                  <button class="opt" class:active={ps.a4kRes === v} onclick={() => setPs({ a4kRes: v as any })}>{l}</button>
+                {/each}
+              {/if}
+            {:else if menu === "aspect"}
+              <button class="opt" class:active={ps.fit === "contain"} onclick={() => { setPs({ fit: "contain" }); menu = "main"; }}>Авто / Вписать</button>
+              <button class="opt" class:active={ps.fit === "cover"} onclick={() => { setPs({ fit: "cover" }); menu = "main"; }}>Растянуть</button>
+            {:else if menu === "sound"}
+              <div class="gtitle">КИНО</div>
+              {#each ["cinema", "cinemaPlus"] as v (v)}
+                <button class="opt" class:active={ps.surround === v} onclick={() => { setPs({ surround: v as any }); menu = "main"; }}>{SURROUND_LABELS[v as keyof typeof SURROUND_LABELS]}</button>
+              {/each}
+              <div class="gtitle">IMAGING</div>
+              {#each ["widener", "superStereo"] as v (v)}
+                <button class="opt" class:active={ps.surround === v} onclick={() => { setPs({ surround: v as any }); menu = "main"; }}>{SURROUND_LABELS[v as keyof typeof SURROUND_LABELS]}</button>
+              {/each}
+              <div class="gtitle">БИБЛИОТЕКИ</div>
+              <button class="opt" class:active={ps.surround === "off"} onclick={() => { setPs({ surround: "off" }); menu = "main"; }}>Выкл</button>
+              <button class="opt" class:active={ps.surround === "equalizer"} onclick={() => { setPs({ surround: "equalizer" }); menu = "eq"; }}>Эквалайзер</button>
+            {:else if menu === "eq"}
+              <div class="eqhead">
+                <span>Эквалайзер</span>
+                <button class="reset" onclick={() => setPs({ eq: {} })}>Сброс</button>
+              </div>
+              <div class="eqv">
+                {#each EQ_BANDS as b (b.id)}
+                  <label class="eqcol">
+                    <input type="range" min="-12" max="12" step="0.5" value={ps.eq[b.id] ?? 0} oninput={(e) => setPs({ eq: { ...ps.eq, [b.id]: Number((e.currentTarget as HTMLInputElement).value) } })} />
+                    <span>{b.label}</span>
+                  </label>
+                {/each}
+              </div>
+            {:else if menu === "speed"}
+              <div class="speedrow">
+                <input type="range" min="0.5" max="4" step="0.05" value={ps.rate} oninput={(e) => setPs({ rate: Number((e.currentTarget as HTMLInputElement).value) })} />
+                <b>{ps.rate.toFixed(2)}×</b>
+              </div>
+              <div class="sep">Сброс</div>
+              <button class="opt" onclick={() => setPs({ rate: 1 })}>1×</button>
+            {:else}
+              <div class="setrow"><span>Kodik через наш плеер</span><input type="checkbox" checked={ps.preferNative} onchange={(e) => setPs({ preferNative: (e.currentTarget as HTMLInputElement).checked })} /></div>
+              <div class="setrow"><span>Автопереход</span><input type="checkbox" checked={ps.autoNext} onchange={(e) => setPs({ autoNext: (e.currentTarget as HTMLInputElement).checked })} /></div>
+              <div class="setrow"><span>Статистика плеера</span><input type="checkbox" checked={ps.stats} onchange={(e) => setPs({ stats: (e.currentTarget as HTMLInputElement).checked })} /></div>
+              <div class="setrow"><span>Discord Rich Presence</span><input type="checkbox" checked={ps.discordRpc} onchange={(e) => setPs({ discordRpc: (e.currentTarget as HTMLInputElement).checked })} /></div>
+              <div class="setrow"><span>Ctrl+колесо — скорость</span><input type="checkbox" checked={ps.wheelSpeed} onchange={(e) => setPs({ wheelSpeed: (e.currentTarget as HTMLInputElement).checked })} /></div>
+              <div class="setrow"><span>Шаг перемотки</span>
+                <select value={ps.seekSeconds} onchange={(e) => setPs({ seekSeconds: Number((e.currentTarget as HTMLSelectElement).value) })}>
+                  {#each [5, 10, 15, 30, 60] as s (s)}<option value={s}>{s} с</option>{/each}
+                </select>
+              </div>
+              <div class="setrow"><span>«Назад к опенингу»</span>
+                <select value={ps.rewindSeconds} onchange={(e) => setPs({ rewindSeconds: Number((e.currentTarget as HTMLSelectElement).value) })}>
+                  {#each [30, 60, 85, 120] as s (s)}<option value={s}>{fmtTime(s)}</option>{/each}
+                </select>
+              </div>
+              <div class="sep">Внешний плеер</div>
+              {#if extPlayers.length}
+                {#each extPlayers as p (p.id)}
+                  <button class="opt" class:active={ps.externalPlayer === p.id} onclick={() => setPs({ externalPlayer: p.id })}>{p.label}</button>
+                {/each}
+                <button class="opt" onclick={() => void openExternal()}>Открыть текущую серию</button>
+              {:else}
+                <p class="dim small">mpv, VLC или PotPlayer не найдены</p>
+              {/if}
+              <div class="sep">Плеер</div>
+              <button class="opt" onclick={() => void copyStream()}>Копировать ссылку на поток</button>
+              <button class="opt" onclick={grabFrame}>Скриншот кадра</button>
+              <div class="sep">Горячие клавиши</div>
+              {#each HOTKEY_ITEMS as [id, label] (id)}
+                <div class="setrow">
+                  <span>{label}</span>
+                  <button class="keybtn" class:rec={capturing === id} onclick={() => (capturing = id)}>
+                    {capturing === id ? "нажми клавишу" : keyLabel(ps.keys[id])}
+                  </button>
+                </div>
+              {/each}
+              <button class="opt" onclick={() => setPs({ keys: { ...HOTKEY_DEFAULTS } })}>Сбросить клавиши</button>
+            {/if}
           </div>
-          {#if a4kBusy}<div class="a4k-warm">GPU прогревается…</div>{/if}
         {/if}
-        <div class="setrow"><span>Экран</span>
-          <select bind:value={ps.fit}>
-            <option value="contain">Вписать</option>
-            <option value="cover">Растянуть</option>
-          </select>
-        </div>
-        <div class="setrow"><span>Звук</span>
-          <select bind:value={ps.surround}>
-            {#each Object.entries(SURROUND_LABELS) as [v, l] (v)}
-              <option value={v}>{l}</option>
-            {/each}
-          </select>
-        </div>
-        {#if ps.surround === "equalizer"}
-          <div class="eq">
-            {#each EQ_BANDS as b (b.id)}
-              <label class="eqband">
-                <span>{b.label}</span>
-                <input type="range" min="-12" max="12" step="0.5" value={ps.eq[b.id] ?? 0} onchange={(e) => setPs({ eq: { ...ps.eq, [b.id]: Number((e.currentTarget as HTMLInputElement).value) } })} />
-              </label>
-            {/each}
+
+        <div class="mainpanel">
+          <button class="mrow" onclick={() => (menu = "quality")}>
+            <span class="mi">◎</span><span class="mt"><b>Качество</b><small>{qualityLabel}</small></span><span class="mv">›</span>
+          </button>
+          <button class="mrow" onclick={() => (menu = "a4k")}>
+            <span class="mi">✦</span><span class="mt"><b>Anime4K</b><small>{A4K_LABELS[ps.a4k] ?? "Выкл"}{ps.a4k !== "off" ? ` · ${A4K_INTENSITY.find((i) => i.id === ps.a4kIntensity)?.label ?? ""} · ${ps.a4kRes === "2160" ? "4K" : ps.a4kRes === "auto" ? "Авто" : ps.a4kRes + "p"}` : ""}</small></span><span class="mv">›</span>
+          </button>
+          <button class="mrow" onclick={() => (menu = "aspect")}>
+            <span class="mi">▭</span><span class="mt"><b>Соотношение сторон</b><small>{ps.fit === "cover" ? "Растянуть" : "Авто"}</small></span><span class="mv">›</span>
+          </button>
+          <button class="mrow" onclick={() => (menu = "sound")}>
+            <span class="mi">▮</span><span class="mt"><b>Объёмный звук + EQ</b><small>{SURROUND_LABELS[ps.surround]}</small></span><span class="mv">›</span>
+          </button>
+          <div class="mrow static">
+            <span class="mi">↻</span><span class="mt"><b>Скорость</b></span><span class="mv">{ps.rate.toFixed(2)}×</span>
           </div>
-        {/if}
-        <button class="pill ghost small close-set" onclick={() => (settingsOpen = false)}>Готово</button>
+          <input class="speedslider" type="range" min="0.5" max="4" step="0.05" value={ps.rate} oninput={(e) => setPs({ rate: Number((e.currentTarget as HTMLInputElement).value) })} />
+          <button class="mrow" onclick={() => (menu = "playback")}>
+            <span class="mi">⚙</span><span class="mt"><b>Воспроизведение</b></span><span class="mv">›</span>
+          </button>
+          <button class="done" onclick={() => (settingsOpen = false)}>Готово</button>
+        </div>
       </div>
     {/if}
 
@@ -982,7 +1254,15 @@
             {:else}
               {@const job = dlJobs.find((j) => j.releaseId === releaseId && j.position === curPosition)}
               {#if job && (job.status.status === "running" || job.status.status === "queued")}
-                <span class="chip">⬇ {job.status.label}{job.status.total > 0 ? ` (${Math.round((job.status.done / job.status.total) * 100)}%)` : ""}</span>
+                <div class="dlrun">
+                  <ProgressRing
+                    value={job.status.total > 0 ? Math.round((job.status.done / job.status.total) * 100) : 0}
+                    state={job.status.status === "running" ? "running" : "queued"}
+                    size={34}
+                    stroke={3}
+                  />
+                  <span class="chip">⬇ {job.status.label}</span>
+                </div>
               {:else if job && job.status.status === "done"}
                 <button class="pill accent small" onclick={() => job && void playLocal(job.id)}>▶ Скачано</button>
               {:else}
@@ -1207,6 +1487,11 @@
     gap: 8px;
     flex-wrap: wrap;
   }
+  .dlrun {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
   .pos {
     color: var(--text-2);
     font-size: 0.9em;
@@ -1288,13 +1573,220 @@
     padding: 4px 8px;
     color: var(--text);
   }
-  .setrow input {
-    accent-color: var(--accent);
+  .setrow input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 40px;
+    height: 23px;
+    flex: 0 0 auto;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    position: relative;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  .setrow input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 15px;
+    height: 15px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    transition: transform 0.18s ease;
+  }
+  .setrow input[type="checkbox"]:checked {
+    background: var(--accent-grad);
+    border-color: transparent;
+  }
+  .setrow input[type="checkbox"]:checked::after {
+    transform: translateX(17px);
   }
   .close-set {
     align-self: flex-end;
     padding: 6px 14px;
     font-size: 0.82em;
+  }
+  .menu-panel {
+    padding: 0;
+    min-width: 330px;
+    overflow: visible;
+  }
+  .mainpanel {
+    display: flex;
+    flex-direction: column;
+    padding: 8px;
+    gap: 2px;
+  }
+  .mrow {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    text-align: left;
+    background: none;
+    color: var(--text);
+  }
+  .mrow:hover {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+  }
+  .mrow.static {
+    cursor: default;
+  }
+  .mi {
+    width: 20px;
+    text-align: center;
+    opacity: 0.75;
+    flex: none;
+  }
+  .mt {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+  }
+  .mt b {
+    font-size: 0.9em;
+    font-weight: 600;
+  }
+  .mt small {
+    font-size: 0.78em;
+    color: var(--text-2);
+  }
+  .mv {
+    color: var(--text-2);
+    font-size: 0.85em;
+    flex: none;
+  }
+  .speedslider {
+    margin: 0 12px 8px;
+    accent-color: var(--accent);
+  }
+  .done {
+    margin: 6px 8px 10px;
+    padding: 9px;
+    border-radius: 9px;
+    background: var(--accent-grad);
+    color: #fff;
+    font-weight: 700;
+  }
+  .subpanel {
+    position: absolute;
+    right: calc(100% + 12px);
+    bottom: 0;
+    width: 292px;
+    max-height: 72vh;
+    overflow-y: auto;
+    padding: 10px;
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--bg-2) 94%, transparent);
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    backdrop-filter: blur(calc(var(--blur-px) * 1.5));
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .subhead {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 2px 4px 8px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 4px;
+  }
+  .subhead b {
+    flex: 1;
+    font-size: 0.9em;
+  }
+  .back,
+  .x {
+    width: 26px;
+    height: 26px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+    color: var(--text-2);
+  }
+  .opt {
+    padding: 9px 10px;
+    border-radius: 8px;
+    text-align: left;
+    color: var(--text-2);
+    font-size: 0.88em;
+  }
+  .opt:hover {
+    background: color-mix(in srgb, var(--text) 7%, transparent);
+  }
+  .opt.active {
+    background: color-mix(in srgb, var(--accent) 22%, transparent);
+    color: var(--text);
+  }
+  .gtitle {
+    margin: 8px 6px 2px;
+    font-size: 0.72em;
+    letter-spacing: 0.08em;
+    color: var(--text-2);
+    font-weight: 700;
+  }
+  .sep {
+    margin: 6px 6px;
+    font-size: 0.75em;
+    color: var(--text-2);
+  }
+  .eqhead {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 2px 6px;
+    font-size: 0.85em;
+  }
+  .reset {
+    color: var(--accent);
+    font-size: 0.78em;
+  }
+  .eqv {
+    display: flex;
+    gap: 6px;
+    justify-content: space-between;
+    padding: 8px 4px 4px;
+    height: 156px;
+  }
+  .eqcol {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    flex: 1;
+    font-size: 0.64em;
+    color: var(--text-2);
+  }
+  .eqcol input {
+    writing-mode: vertical-lr;
+    direction: rtl;
+    width: 4px;
+    height: 112px;
+    accent-color: var(--accent);
+  }
+  .speedrow {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 6px;
+  }
+  .speedrow input {
+    flex: 1;
+    accent-color: var(--accent);
+  }
+  .speedrow b {
+    font-size: 0.85em;
+    font-variant-numeric: tabular-nums;
   }
   .a4k-warm {
     color: var(--text-2);
@@ -1316,6 +1808,54 @@
   }
   .stage :global(canvas.a4k-canvas.off) {
     display: none;
+  }
+  .stats {
+    position: absolute;
+    top: 54px;
+    left: 16px;
+    z-index: 5;
+    padding: 9px 34px 9px 12px;
+    border-radius: 10px;
+    font: 0.72em/1.5 ui-monospace, SFMono-Regular, Consolas, monospace;
+    color: #d7d7e0;
+    background: rgba(8, 8, 12, 0.72);
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .stats-x {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    display: grid;
+    place-items: center;
+    color: #aaa;
+    font-size: 1.35em;
+    line-height: 1;
+    pointer-events: auto;
+  }
+  .stats-x:hover {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+  }
+  .keybtn {
+    min-width: 92px;
+    padding: 5px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.85em;
+  }
+  .keybtn:hover {
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+  }
+  .keybtn.rec {
+    border-color: var(--accent);
+    color: var(--accent);
   }
   .q4k {
     position: absolute;

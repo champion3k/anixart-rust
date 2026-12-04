@@ -1,5 +1,6 @@
 <script lang="ts">
   import { apiDlCancel, apiDlList, apiDlOpen, apiDlRemove, type DownloadJob } from "$lib/api";
+  import ProgressRing from "$lib/components/ProgressRing.svelte";
 
   let jobs = $state<DownloadJob[]>([]);
   let loading = $state(true);
@@ -54,6 +55,17 @@
   {:else}
     {#each jobs as j (j.id)}
       <div class="glass job">
+        <ProgressRing
+          value={pct(j) ?? 0}
+          state={j.status.status === "running"
+            ? "running"
+            : j.status.status === "queued"
+              ? "queued"
+              : j.status.status === "done"
+                ? "done"
+                : "failed"}
+          size={54}
+        />
         <div class="main">
           <div class="title">{j.releaseTitle} — {j.episodeName}</div>
           <div class="meta">
@@ -68,9 +80,6 @@
               {stateLabel[j.status.status] ?? j.status.status}
             {/if}
           </div>
-          {#if pct(j) !== null}
-            <div class="bar"><span style="width: {pct(j)}%"></span></div>
-          {/if}
         </div>
         <div class="btns">
           {#if j.status.status === "done"}

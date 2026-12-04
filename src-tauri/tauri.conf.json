@@ -26,6 +26,19 @@
       "csp": null
     }
   },
+  "plugins": {
+    "deep-link": {
+      "desktop": {
+        "schemes": ["anix"]
+      }
+    },
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDc4RUZCOTFFMkM2NDc0RDkKUldUWmRHUXNIcm52ZUJueDFPVzJuS3IrRENhOU1CTENkR0o1N2RXZnZPQXpyWVp0cWdDWDF2RE8K",
+      "endpoints": [
+        "https://github.com/champion3k/anixart-rust/releases/latest/download/latest.json"
+      ]
+    }
+  },
   "bundle": {
     "active": true,
     "targets": ["nsis"],

@@ -1,10 +1,71 @@
 <script lang="ts">
   import { fade, scale } from "svelte/transition";
+  import { onMount } from "svelte";
   import { settings, PRESETS, PRESET_LABELS } from "$lib/stores/settings.svelte";
+  import { applyUiScale, getUiScale } from "$lib/uiScale";
+  import { load as loadPlayer, save as savePlayer } from "$lib/player/settings.svelte";
   import { goto } from "$app/navigation";
   import { vpn } from "$lib/stores/vpn.svelte";
+  import {
+    apiAutostartGet,
+    apiAutostartSet,
+    apiCloseToTray,
+    apiDiscordBrowsing,
+    apiDiscordClear,
+    apiDiscordEnabled,
+    apiSetAdblock,
+    apiSetCloseToTray,
+    inTauri,
+  } from "$lib/api";
 
   let { open, onClose }: { open: boolean; onClose: () => void } = $props();
+
+  let autostart = $state(false);
+  let closeToTray = $state(true);
+  let uiScale = $state(1);
+  let discordRpc = $state(true);
+
+  onMount(async () => {
+    uiScale = getUiScale();
+    discordRpc = loadPlayer().discordRpc;
+    if (!inTauri) return;
+    autostart = await apiAutostartGet().catch(() => false);
+    closeToTray = await apiCloseToTray().catch(() => true);
+  });
+
+  function toggleDiscord() {
+    discordRpc = !discordRpc;
+    const p = loadPlayer();
+    savePlayer({ ...p, discordRpc });
+    void apiDiscordEnabled(discordRpc);
+    if (!discordRpc) void apiDiscordClear();
+    else void apiDiscordBrowsing("В приложении");
+  }
+
+  function onScaleInput(e: Event) {
+    uiScale = applyUiScale(Number((e.currentTarget as HTMLInputElement).value));
+  }
+
+  async function toggleAutostart() {
+    const next = !autostart;
+    try {
+      await apiAutostartSet(next);
+      autostart = next;
+    } catch (e) {
+      alert(String((e as Error)?.message ?? e));
+    }
+  }
+
+  async function toggleCloseToTray() {
+    const next = !closeToTray;
+    try {
+      await apiSetCloseToTray(next);
+      closeToTray = next;
+      localStorage.setItem("anix.closeToTray", next ? "1" : "0");
+    } catch (e) {
+      alert(String((e as Error)?.message ?? e));
+    }
+  }
 
   const presetNames = Object.keys(PRESETS);
 
@@ -25,13 +86,52 @@
     if (!settings.importJson(text)) alert("Не удалось прочитать файл темы");
     input.value = "";
   }
+
+  function exportBackup() {
+    const data: Record<string, string> = {};
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith("anix.")) data[k] = localStorage.getItem(k) ?? "";
+    }
+    const blob = new Blob([JSON.stringify({ app: "anix", version: 1, data }, null, 2)], {
+      type: "application/json",
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "anix-backup.json";
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  async function importBackup(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    try {
+      const raw = JSON.parse(await file.text()) as { data?: Record<string, string> };
+      if (!raw?.data) throw new Error("нет данных");
+      for (const [k, v] of Object.entries(raw.data)) {
+        if (k.startsWith("anix.") && typeof v === "string") localStorage.setItem(k, v);
+      }
+      location.reload();
+    } catch (err) {
+      alert(`Не удалось импортировать: ${String((err as Error)?.message ?? err)}`);
+    }
+    input.value = "";
+  }
 </script>
 
 {#if open}
   <div class="overlay" transition:fade={{ duration: 150 }} onclick={onClose}></div>
   <aside class="drawer" transition:scale={{ duration: 180, start: 0.98 }}>
     <header>
-      <h3>Оформление</h3>
+      <div class="head">
+        <div class="logo">A</div>
+        <div>
+          <h3>Настройки</h3>
+          <p>Anix · внешний вид и поведение</p>
+        </div>
+      </div>
       <button class="x" onclick={onClose} aria-label="Закрыть">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12" /></svg>
       </button>
@@ -87,6 +187,11 @@
           <input type="range" min="0.8" max="1.4" step="0.05" bind:value={settings.value.fontScale} />
         </label>
         <label class="row col">
+          <span>Масштаб интерфейса <em>{Math.round(uiScale * 100)}%</em></span>
+          <input type="range" min="0.8" max="1.4" step="0.05" value={uiScale} oninput={onScaleInput} />
+        </label>
+        <p class="hint">Ctrl + / Ctrl − / Ctrl 0 — быстрый масштаб.</p>
+        <label class="row col">
           <span>Плотность</span>
           <select bind:value={settings.value.density}>
             <option value="compact">Компактно</option>
@@ -126,6 +231,23 @@
       </section>
 
       <section>
+        <h4>Система</h4>
+        <label class="row check">
+          <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
+          <span>Запускать Anix с Windows</span>
+        </label>
+        <label class="row check">
+          <input type="checkbox" checked={closeToTray} onchange={toggleCloseToTray} />
+          <span>Закрывать в трей</span>
+        </label>
+        <label class="row check">
+          <input type="checkbox" checked={discordRpc} onchange={toggleDiscord} />
+          <span>Discord Rich Presence</span>
+        </label>
+        <p class="hint">Крестик прячет окно в трей; в Discord видно, что ты смотришь. Нужен запущенный Discord.</p>
+      </section>
+
+      <section>
         <h4>VPN для API</h4>
         <div class="row btns">
           <button class="pill ghost small" onclick={() => { onClose(); goto("/network"); }}>
@@ -143,6 +265,19 @@
             <input type="file" accept=".json" hidden onchange={importTheme} />
           </label>
           <button class="pill ghost small danger" onclick={() => settings.reset()}>Сброс</button>
+        </div>
+      </section>
+
+      <section>
+        <h4>Бэкап Anix</h4>
+        <p class="hint">Настройки, плеер, VPN, таймкоды и тема в одном файле.</p>
+        <div class="row btns">
+          <button class="pill ghost small" onclick={exportBackup}>Экспорт</button>
+          <label class="pill ghost small">
+            Импорт
+            <input type="file" accept=".json" hidden onchange={importBackup} />
+          </label>
+          <button class="pill ghost small" onclick={() => { onClose(); goto("/diagnostics"); }}>Диагностика</button>
         </div>
       </section>
     </div>
@@ -174,12 +309,37 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    padding: 16px 20px;
+    gap: 12px;
+    padding: 18px 20px;
     border-bottom: 1px solid var(--border);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent);
+  }
+  .head {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+  }
+  .logo {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    display: grid;
+    place-items: center;
+    background: var(--accent-grad);
+    color: #fff;
+    font-weight: 900;
+    font-size: 1.15em;
+    box-shadow: 0 8px 24px color-mix(in srgb, var(--accent) 35%, transparent);
   }
   h3 {
     font-size: 1.05em;
-    font-weight: 700;
+    font-weight: 750;
+    margin: 0;
+  }
+  header p {
+    margin: 2px 0 0;
+    color: var(--text-2);
+    font-size: 0.72em;
   }
   .x {
     width: 32px;
@@ -196,18 +356,34 @@
   }
   .body {
     overflow-y: auto;
-    padding: 18px 20px 30px;
+    padding: 14px 14px 28px;
     display: flex;
     flex-direction: column;
-    gap: 22px;
+    gap: 10px;
+  }
+  section {
+    padding: 13px 14px 11px;
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+    background: color-mix(in srgb, var(--text) 3%, transparent);
   }
   section h4 {
-    margin: 0 0 10px;
-    font-size: 0.78em;
-    font-weight: 700;
+    margin: 0 0 8px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.7em;
+    font-weight: 750;
     text-transform: uppercase;
-    letter-spacing: 0.08em;
+    letter-spacing: 0.09em;
     color: var(--text-2);
+  }
+  section h4::before {
+    content: "";
+    width: 4px;
+    height: 12px;
+    border-radius: 99px;
+    background: var(--accent-grad);
   }
   .chips {
     display: flex;
@@ -230,18 +406,22 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 5px 0;
+    padding: 7px 0;
+  }
+  .row + .row {
+    border-top: 1px solid color-mix(in srgb, var(--border) 45%, transparent);
   }
   .row.col {
     flex-direction: column;
     align-items: stretch;
-    gap: 6px;
+    gap: 7px;
   }
   .row span {
     color: var(--text-2);
-    font-size: 0.9em;
+    font-size: 0.88em;
     display: flex;
     justify-content: space-between;
+    gap: 8px;
   }
   .row span em {
     font-style: normal;
@@ -249,10 +429,72 @@
     font-variant-numeric: tabular-nums;
   }
   .row.check {
-    justify-content: flex-start;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 10px 0;
+    cursor: pointer;
+  }
+  .row.check span {
+    order: 1;
+    flex: 1;
+    color: var(--text);
+    font-size: 0.9em;
   }
   .row.check input {
+    order: 2;
+  }
+  input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 42px;
+    height: 24px;
+    flex: 0 0 auto;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--text) 22%, transparent);
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+    position: relative;
+    cursor: pointer;
+    transition: background 0.18s ease, border-color 0.18s ease;
+  }
+  input[type="checkbox"]::after {
+    content: "";
+    position: absolute;
+    top: 3px;
+    left: 3px;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: #fff;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    transition: transform 0.18s ease;
+  }
+  input[type="checkbox"]:checked {
+    background: var(--accent-grad);
+    border-color: transparent;
+  }
+  input[type="checkbox"]:checked::after {
+    transform: translateX(18px);
+  }
+  input[type="text"],
+  select {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.86em;
+    outline: none;
+  }
+  input[type="text"]:focus,
+  select:focus {
+    border-color: var(--accent);
+  }
+  input[type="range"] {
+    width: 100%;
     accent-color: var(--accent);
+    cursor: pointer;
   }
   .btns {
     gap: 10px;

@@ -154,6 +154,7 @@ impl Downloads {
         position: i64,
         url: String,
         iframe: bool,
+        provider: Option<String>,
     ) -> Result<u64, String> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let inner = Arc::new(Mutex::new(JobInner {
@@ -173,7 +174,10 @@ impl Downloads {
         let this = Arc::new(DownloadsHandle { dl: std::ptr::from_ref(self) });
         let dir = self.root.join(release_id.to_string());
         tokio::spawn(async move {
-            let res = if iframe {
+            let res = if provider.as_deref() == Some("aniboom") {
+                this.set_state(id, JobState::Running { done: 0, total: 0, label: "AniBoom…".into() });
+                hls_run(this.clone(), id, dir, position, url).await
+            } else if iframe {
                 match crate::kodik::resolve(&url).await {
                     Ok(r) => {
                         this.set_state(id, JobState::Running { done: 0, total: 0, label: "резолв Kodik…".into() });

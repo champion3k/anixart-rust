@@ -10,7 +10,9 @@
     "prepare": "svelte-kit sync || echo ''",
     "check": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json",
     "check:watch": "svelte-kit sync && svelte-check --tsconfig ./tsconfig.json --watch",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "tauri:release": "powershell -ExecutionPolicy Bypass -File scripts/build-release.ps1",
+    "release:manifest": "powershell -ExecutionPolicy Bypass -File scripts/make-latest.ps1"
   },
   "license": "MIT",
   "dependencies": {

@@ -1,5 +1,70 @@
 /** Плеер: хоткеи и настройки (localStorage). Референс AnixApp player-hotkeys. */
 
+export type PlayerHotkey =
+  | "playPause"
+  | "seekBack"
+  | "seekForward"
+  | "rewind"
+  | "volumeUp"
+  | "volumeDown"
+  | "mute"
+  | "fullscreen"
+  | "alwaysOnTop"
+  | "next"
+  | "stats";
+
+export const HOTKEY_DEFAULTS: Record<PlayerHotkey, string> = {
+  playPause: "Space",
+  seekBack: "ArrowLeft",
+  seekForward: "ArrowRight",
+  rewind: "KeyX",
+  volumeUp: "ArrowUp",
+  volumeDown: "ArrowDown",
+  mute: "KeyM",
+  fullscreen: "KeyF",
+  alwaysOnTop: "KeyP",
+  next: "KeyN",
+  stats: "F3",
+};
+
+export const HOTKEY_ITEMS: [PlayerHotkey, string][] = [
+  ["playPause", "Пауза / воспроизведение"],
+  ["seekBack", "Перемотка назад"],
+  ["seekForward", "Перемотка вперёд"],
+  ["rewind", "Пропуск на заданное время"],
+  ["volumeUp", "Громче"],
+  ["volumeDown", "Тише"],
+  ["mute", "Без звука"],
+  ["fullscreen", "Полный экран"],
+  ["alwaysOnTop", "Поверх всех окон"],
+  ["next", "Следующая серия"],
+  ["stats", "Статистика плеера"],
+];
+
+const KEY_NAMES: Record<string, string> = {
+  Space: "Пробел",
+  ArrowLeft: "←",
+  ArrowRight: "→",
+  ArrowUp: "↑",
+  ArrowDown: "↓",
+  Escape: "Esc",
+  Enter: "Enter",
+  Backspace: "Backspace",
+  Tab: "Tab",
+  ShiftLeft: "Shift",
+  ControlLeft: "Ctrl",
+  AltLeft: "Alt",
+};
+
+export function keyLabel(code: string): string {
+  if (!code) return "—";
+  if (KEY_NAMES[code]) return KEY_NAMES[code];
+  if (code.startsWith("Key")) return code.slice(3);
+  if (code.startsWith("Digit")) return code.slice(5);
+  if (code.startsWith("Numpad")) return `Num ${code.slice(6)}`;
+  return code;
+}
+
 export interface PlayerSettings {
   volume: number;
   muted: boolean;
@@ -10,12 +75,18 @@ export interface PlayerSettings {
   preferNative: boolean; // Kodik через наш плеер, а не их iframe
   a4k: A4kType;
   a4kRes: A4kTarget;
+  a4kIntensity: A4kIntensity;
+  externalPlayer: string;
   fit: "contain" | "cover";
   surround: SurroundMode;
   eq: Record<string, number>;
+  stats: boolean;
+  wheelSpeed: boolean;
+  discordRpc: boolean;
+  keys: Record<PlayerHotkey, string>;
 }
 
-import type { A4kTarget, A4kType } from "./anime4k";
+import type { A4kIntensity, A4kTarget, A4kType } from "./anime4k";
 import type { SurroundMode } from "./surround";
 
 export const DEFAULTS: PlayerSettings = {
@@ -28,9 +99,15 @@ export const DEFAULTS: PlayerSettings = {
   preferNative: true,
   a4k: "off",
   a4kRes: "1080",
+  a4kIntensity: "optimal",
+  externalPlayer: "",
   fit: "contain",
   surround: "off",
   eq: {},
+  stats: false,
+  wheelSpeed: true,
+  discordRpc: true,
+  keys: { ...HOTKEY_DEFAULTS },
 };
 
 const KEY = "anix.player.v1";
@@ -38,7 +115,15 @@ const KEY = "anix.player.v1";
 export function load(): PlayerSettings {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULTS, ...JSON.parse(raw) };
+    if (raw) {
+      const saved = JSON.parse(raw) as Partial<PlayerSettings>;
+      return {
+        ...DEFAULTS,
+        ...saved,
+        rate: 1,
+        keys: { ...HOTKEY_DEFAULTS, ...(saved.keys ?? {}) },
+      };
+    }
   } catch {
     /* ignore */
   }

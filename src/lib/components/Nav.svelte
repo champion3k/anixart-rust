@@ -1,8 +1,9 @@
 <script lang="ts">
   import { page } from "$app/state";
   import { auth } from "$lib/stores/auth.svelte";
+  import { img } from "$lib/images";
 
-  let { onSettings, children }: { onSettings: () => void; children: any } = $props();
+  let { onSettings, onLogin, children }: { onSettings: () => void; onLogin: () => void; children: any } = $props();
 
   const links = [
     { href: "/", label: "Главная" },
@@ -42,9 +43,22 @@
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.7 1.7 0 0 0 .34-1.87 1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09a1.7 1.7 0 0 0 1.55-1 1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.7 1.7 0 0 0 1.87.34h.01a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.7 1.7 0 0 0-.34 1.87v.01a1.7 1.7 0 0 0 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.55 1Z" /></svg>
       </button>
       {#if auth.logged}
-        <a class="avatar" href="/profile/{auth.profileId}" title={auth.login ?? ""}>{(auth.login ?? "?").slice(0, 1).toUpperCase()}</a>
+        <a class="avatar" href="/profile/{auth.profileId}" title={auth.login ?? ""}>
+          {#if auth.avatar}
+            <img
+              src={img(auth.avatar)}
+              alt=""
+              onerror={(e) => {
+                const el = e.currentTarget as HTMLImageElement;
+                el.replaceWith(document.createTextNode((auth.login ?? "?").slice(0, 1).toUpperCase()));
+              }}
+            />
+          {:else}
+            {(auth.login ?? "?").slice(0, 1).toUpperCase()}
+          {/if}
+        </a>
       {:else}
-        <a class="login" href="/lists">Войти</a>
+        <button class="login" type="button" onclick={onLogin}>Войти</button>
       {/if}
     </div>
   </header>
@@ -170,13 +184,24 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
+    overflow: hidden;
+  }
+  .avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
   }
   .login {
     color: var(--text);
+    font: inherit;
+    font-size: 0.9em;
     font-weight: 600;
     padding: 8px 18px;
+    border: 0;
     border-radius: 999px;
     background: color-mix(in srgb, var(--text) 10%, transparent);
+    cursor: pointer;
     transition: background 0.15s ease;
   }
   .login:hover {

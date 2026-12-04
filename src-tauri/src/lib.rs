@@ -2,16 +2,20 @@ mod anixart;
 #[cfg(target_os = "windows")]
 mod adblock;
 mod aniboom;
+mod discord;
 mod downloads;
+mod external;
 mod kodik;
 mod proxy;
 mod shiki;
 mod vpn;
 
 use anixart::{Client, DayRail, Home, Release};
+use external::{api_external_open, api_external_players};
 use futures::future::join_all;
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
 #[tauri::command]
@@ -237,6 +241,68 @@ async fn api_episodes(
 #[tauri::command]
 async fn api_banner(state: tauri::State<'_, AppState>, genre: String) -> Result<anixart::Banner, String> {
     state.client.banner(&genre).await.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn api_oauth_sign_in(
+    state: tauri::State<'_, AppState>,
+    provider: String,
+    token: String,
+) -> Result<Value, String> {
+    let (path, field) = match provider.as_str() {
+        "vk" => ("/auth/vk", "vkAccessToken"),
+        "google" => ("/auth/google", "googleIdToken"),
+        "telegram" => ("/auth/telegram", "telegramIdToken"),
+        "yandex" => ("/auth/yandex", "yandexAccessToken"),
+        _ => return Err("неизвестный провайдер".into()),
+    };
+    let v = state
+        .client
+        .call_form(path, vec![(field.to_string(), token)])
+        .await
+        .map_err(|e| e.to_string())?;
+    let code = v.get("code").and_then(|x| x.as_i64()).unwrap_or(-1);
+    if code == 0 {
+        if let Some(tok) = v.pointer("/profileToken/token").and_then(|x| x.as_str()) {
+            state.client.set_token(Some(tok.to_string()));
+        }
+    }
+    Ok(v)
+}
+
+/* ── VK OAuth ── */
+
+#[tauri::command]
+fn api_oauth_vk(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri::Emitter;
+    let url = "https://oauth.vk.com/authorize?client_id=54941247&display=page&redirect_uri=https%3A%2F%2Foauth.vk.com%2Fblank.html&scope=email&response_type=token&v=5.131&revoke=1";
+    let app2 = app.clone();
+    tauri::WebviewWindowBuilder::new(
+        &app,
+        "vk-oauth",
+        tauri::WebviewUrl::External(url.parse().map_err(|e| format!("{e:?}"))?),
+    )
+    .title("VK — вход в Anix")
+    .inner_size(560.0, 720.0)
+    .center()
+    .on_navigation(move |u| {
+        if u.host_str() == Some("oauth.vk.com") && u.path() == "/blank.html" {
+            let frag = u.fragment().unwrap_or("");
+            let params: std::collections::HashMap<String, String> =
+                url::form_urlencoded::parse(frag.as_bytes()).into_owned().collect();
+            if let Some(tok) = params.get("access_token") {
+                let _ = app2.emit("oauth-vk", tok.clone());
+            }
+            if let Some(w) = app2.get_webview_window("vk-oauth") {
+                let _ = w.close();
+            }
+            return false;
+        }
+        true
+    })
+    .build()
+    .map_err(|e| e.to_string())?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -534,6 +600,7 @@ async fn api_dl_start(
     position: i64,
     url: String,
     iframe: bool,
+    provider: Option<String>,
 ) -> Result<u64, String> {
     state
         .dl
@@ -544,6 +611,7 @@ async fn api_dl_start(
             position,
             url,
             iframe,
+            provider,
         )
         .await
 }
@@ -764,29 +832,224 @@ async fn api_happ_install() -> Result<String, String> {
     Ok(path.to_string_lossy().into_owned())
 }
 
+static QUITTING: AtomicBool = AtomicBool::new(false);
+static CLOSE_TO_TRAY: AtomicBool = AtomicBool::new(true);
+static INITIAL_DEEPLINK: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+fn parse_deeplink(raw: &str) -> Option<String> {
+    let rest = raw.strip_prefix("anix://")?;
+    let rest = rest.trim_start_matches('/');
+    if rest.is_empty() {
+        return None;
+    }
+    let path = rest.split(['?', '#']).next().unwrap_or(rest);
+    if path.starts_with("release/") || path.starts_with("profile/") || path.starts_with("catalog") {
+        Some(format!("/{path}"))
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn api_take_deeplink() -> Option<String> {
+    INITIAL_DEEPLINK.lock().ok().and_then(|mut v| v.take())
+}
+
+#[tauri::command]
+fn api_set_close_to_tray(enabled: bool) {
+    CLOSE_TO_TRAY.store(enabled, Ordering::Relaxed);
+}
+
+#[tauri::command]
+fn api_close_to_tray() -> bool {
+    CLOSE_TO_TRAY.load(Ordering::Relaxed)
+}
+
+#[tauri::command]
+fn api_autostart_get(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri_plugin_autostart::ManagerExt;
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn api_autostart_set(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    use tauri_plugin_autostart::ManagerExt;
+    let auto = app.autolaunch();
+    if enabled {
+        auto.enable().map_err(|e| e.to_string())
+    } else {
+        auto.disable().map_err(|e| e.to_string())
+    }
+}
+
+#[tauri::command]
+async fn api_update_check(app: tauri::AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => Ok(Some(update.version)),
+        Ok(None) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+#[tauri::command]
+async fn api_update_install(app: tauri::AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    let Some(update) = updater.check().await.map_err(|e| e.to_string())? else {
+        return Ok(());
+    };
+    update
+        .download_and_install(|_, _| {}, || {})
+        .await
+        .map_err(|e| e.to_string())
+}
+
+fn show_main(app: &tauri::AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+fn make_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+
+    let open = MenuItem::with_id(app, "open", "Открыть Anix", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Выход", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&open, &quit])?;
+
+    let mut builder = TrayIconBuilder::with_id("anix-tray")
+        .menu(&menu)
+        .tooltip("Anix")
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show_main(app),
+            "quit" => {
+                QUITTING.store(true, Ordering::Relaxed);
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn init_webview_gpu_flags() {
+    let cur = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").unwrap_or_default();
+    let flags = [
+        ("enable-unsafe-webgpu", "--enable-unsafe-webgpu"),
+        ("ignore-gpu-blocklist", "--ignore-gpu-blocklist"),
+        ("enable-features=WebGPUService", "--enable-features=WebGPUService"),
+        (
+            "disable-features=CalculateNativeWinOcclusion",
+            "--disable-features=CalculateNativeWinOcclusion",
+        ),
+        (
+            "autoplay-policy=no-user-gesture-required",
+            "--autoplay-policy=no-user-gesture-required",
+        ),
+        ("enable-zero-copy", "--enable-zero-copy"),
+    ];
+    let mut next = cur.trim().to_string();
+    for (key, flag) in flags {
+        if !next.contains(key) {
+            if !next.is_empty() {
+                next.push(' ');
+            }
+            next.push_str(flag);
+        }
+    }
+    // SAFETY: вызывается один раз в run(), до создания WebView2-окружения
+    unsafe {
+        std::env::set_var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", next.trim());
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // GPU-флаги WebGPU/Anime4K — до создания окна
+    #[cfg(target_os = "windows")]
+    init_webview_gpu_flags();
     // включаем CDP-порт для блокировщика рекламы до создания окна
     #[cfg(target_os = "windows")]
     adblock::init_env();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+            use tauri::Emitter;
+            for arg in &argv {
+                if let Some(path) = parse_deeplink(arg) {
+                    show_main(app);
+                    let _ = app.emit("deep-link", path);
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             client: Client::new(),
             dl: std::sync::Arc::new(downloads::Downloads::new()),
             xray: std::sync::Mutex::new(None),
         })
         .on_window_event(|window, event| {
-            if matches!(event, tauri::WindowEvent::Destroyed) {
-                let state = window.app_handle().state::<AppState>();
-                vpn::stop(&state.xray);
+            match event {
+                tauri::WindowEvent::CloseRequested { api, .. } => {
+                    if window.label() == "main"
+                        && CLOSE_TO_TRAY.load(Ordering::Relaxed)
+                        && !QUITTING.load(Ordering::Relaxed)
+                    {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+                tauri::WindowEvent::Destroyed => {
+                    let state = window.app_handle().state::<AppState>();
+                    vpn::stop(&state.xray);
+                }
+                _ => {}
             }
         })
         .setup(|_app| {
+            discord::init();
+            if let Some(path) = std::env::args().skip(1).find_map(|a| parse_deeplink(&a)) {
+                if let Ok(mut v) = INITIAL_DEEPLINK.lock() {
+                    *v = Some(path);
+                }
+            }
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                let _ = _app.deep_link().register("anix");
+            }
+            if let Err(e) = make_tray(_app.handle()) {
+                eprintln!("[tray] {e}");
+            }
             // блокировщик рекламы: следит за CDP и переподключается
             #[cfg(target_os = "windows")]
-            tauri::async_runtime::spawn(adblock::attach_loop());
+            adblock::attach_loop();
             // локальный прокси для AniBoom HLS + офлайн-файлов
             let root = _app
                 .state::<AppState>()
@@ -864,9 +1127,25 @@ pub fn run() {
             api_dl_dir,
             api_dl_open,
             api_sign_in,
+            api_oauth_sign_in,
+            api_oauth_vk,
             api_sign_out,
             api_auth_status,
             api_set_adblock,
+            api_external_players,
+            api_external_open,
+            discord::api_discord_set,
+            discord::api_discord_browsing,
+            discord::api_discord_status,
+            discord::api_discord_clear,
+            discord::api_discord_enabled,
+            api_autostart_get,
+            api_autostart_set,
+            api_take_deeplink,
+            api_update_check,
+            api_update_install,
+            api_close_to_tray,
+            api_set_close_to_tray,
             api_happ_status,
             api_open_happ,
             api_happ_install,
