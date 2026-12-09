@@ -24,7 +24,7 @@
   let closeToTray = $state(true);
   let uiScale = $state(1);
   let discordRpc = $state(true);
-  const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent) || window.matchMedia("(pointer: coarse)").matches;
+  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   onMount(async () => {
     uiScale = getUiScale();
