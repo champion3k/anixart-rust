@@ -24,6 +24,7 @@
   let closeToTray = $state(true);
   let uiScale = $state(1);
   let discordRpc = $state(true);
+  const isMobile = /Android|iPhone|iPad/i.test(navigator.userAgent) || window.matchMedia("(pointer: coarse)").matches;
 
   onMount(async () => {
     uiScale = getUiScale();
@@ -230,31 +231,38 @@
         <p class="hint">Режет рекламные домены и прячет баннеры Kodik. Включается сразу.</p>
       </section>
 
-      <section>
-        <h4>Система</h4>
-        <label class="row check">
-          <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
-          <span>Запускать Anix с Windows</span>
-        </label>
-        <label class="row check">
-          <input type="checkbox" checked={closeToTray} onchange={toggleCloseToTray} />
-          <span>Закрывать в трей</span>
-        </label>
-        <label class="row check">
-          <input type="checkbox" checked={discordRpc} onchange={toggleDiscord} />
-          <span>Discord Rich Presence</span>
-        </label>
-        <p class="hint">Крестик прячет окно в трей; в Discord видно, что ты смотришь. Нужен запущенный Discord.</p>
-      </section>
+      {#if isMobile}
+        <section>
+          <h4>Сеть</h4>
+          <p class="hint">Если ничего не грузится — включи VPN на самом устройстве. Anixart блокирует часть IP-адресов.</p>
+        </section>
+      {:else}
+        <section>
+          <h4>Система</h4>
+          <label class="row check">
+            <input type="checkbox" checked={autostart} onchange={toggleAutostart} />
+            <span>Запускать Anix с Windows</span>
+          </label>
+          <label class="row check">
+            <input type="checkbox" checked={closeToTray} onchange={toggleCloseToTray} />
+            <span>Закрывать в трей</span>
+          </label>
+          <label class="row check">
+            <input type="checkbox" checked={discordRpc} onchange={toggleDiscord} />
+            <span>Discord Rich Presence</span>
+          </label>
+          <p class="hint">Крестик прячет окно в трей; в Discord видно, что ты смотришь. Нужен запущенный Discord.</p>
+        </section>
 
-      <section>
-        <h4>VPN для API</h4>
-        <div class="row btns">
-          <button class="pill ghost small" onclick={() => { onClose(); goto("/network"); }}>
-            {vpn.enabled && vpn.active ? `${vpn.active.name} · ${vpn.active.ms ?? "?"} мс` : "Серверы и подписки"}
-          </button>
-        </div>
-      </section>
+        <section>
+          <h4>VPN для API</h4>
+          <div class="row btns">
+            <button class="pill ghost small" onclick={() => { onClose(); goto("/network"); }}>
+              {vpn.enabled && vpn.active ? `${vpn.active.name} · ${vpn.active.ms ?? "?"} мс` : "Серверы и подписки"}
+            </button>
+          </div>
+        </section>
+      {/if}
 
       <section>
         <h4>Файл темы</h4>

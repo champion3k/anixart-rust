@@ -13,6 +13,14 @@
     { href: "/lists", label: "Мои списки" },
   ];
 
+  const NAV_ICONS: Record<string, string> = {
+    "/": `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/></svg>`,
+    "/catalog": `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>`,
+    "/schedule": `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M8 3v4M16 3v4M3 11h18"/></svg>`,
+    "/downloads": `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><path d="m7 11 5 5 5-5"/><path d="M4 21h16"/></svg>`,
+    "/lists": `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M9 9h7M9 13h7"/></svg>`,
+  };
+
   let scrolled = $state(false);
   let hidden = $state(false);
   let lastY = 0;
@@ -67,7 +75,7 @@
   <nav class="bottomnav">
     {#each links as l (l.href)}
       <a href={l.href} class:active={page.url.pathname === l.href}>
-        <span class="dot"></span>
+        <span class="ic">{@html NAV_ICONS[l.href]}</span>
         <span>{l.label}</span>
       </a>
     {/each}
@@ -278,15 +286,14 @@
     .bottomnav a.active {
       color: var(--text);
     }
-    .bottomnav .dot {
+    .bottomnav .ic {
+      display: grid;
+      place-items: center;
+    }
+    .bottomnav .ic :global(svg) {
       width: 20px;
       height: 20px;
-      border-radius: 7px;
-      background: color-mix(in srgb, var(--text) 12%, transparent);
-      position: relative;
-    }
-    .bottomnav a.active .dot {
-      background: var(--accent-grad);
+      display: block;
     }
   }
 </style>
