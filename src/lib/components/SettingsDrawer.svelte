@@ -17,14 +17,26 @@
     apiSetCloseToTray,
     inTauri,
   } from "$lib/api";
+  import { platform as tauriPlatform } from "@tauri-apps/plugin-os";
 
   let { open, onClose }: { open: boolean; onClose: () => void } = $props();
+
+  const platform = (() => {
+    try {
+      return tauriPlatform();
+    } catch {
+      const ua = navigator.userAgent;
+      if (/Android/i.test(ua)) return "android";
+      if (/iPhone|iPad|iPod/i.test(ua)) return "ios";
+      return "unknown";
+    }
+  })();
+  const isMobile = platform === "android" || platform === "ios";
 
   let autostart = $state(false);
   let closeToTray = $state(true);
   let uiScale = $state(1);
   let discordRpc = $state(true);
-  const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
 
   onMount(async () => {
     uiScale = getUiScale();

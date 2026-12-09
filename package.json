@@ -19,6 +19,7 @@
     "@audio/spatial-haas": "^1.2.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-opener": "^2",
+    "@tauri-apps/plugin-os": "^2.4.0",
     "anime4k-webgpu": "^1.0.0",
     "binauralfir": "^0.1.2",
     "hls.js": "^1.7.4"
@@ -34,4 +35,3 @@
     "vite": "^8.0.16"
   }
 }
-

@@ -1044,6 +1044,7 @@ pub fn run() {
     builder = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_os::init())
         .manage(AppState {
             client: Client::new(),
             dl: std::sync::Arc::new(downloads::Downloads::new()),
