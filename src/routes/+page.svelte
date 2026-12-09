@@ -27,7 +27,14 @@
     loading = true;
     error = null;
     try {
-      data = await apiHome();
+      const d = await apiHome();
+      const empty = (d.rails ?? []).every((r) => (r.items ?? []).length === 0);
+      if (empty) {
+        error = "Anixart API недоступен: включи VPN/прокси или смени сеть";
+        data = null;
+      } else {
+        data = d;
+      }
     } catch (e) {
       error = String(e);
     }

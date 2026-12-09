@@ -284,7 +284,6 @@ fn api_oauth_vk(app: tauri::AppHandle) -> Result<(), String> {
     )
     .title("VK — вход в Anix")
     .inner_size(560.0, 720.0)
-    .center()
     .on_navigation(move |u| {
         if u.host_str() == Some("oauth.vk.com") && u.path() == "/blank.html" {
             let frag = u.fragment().unwrap_or("");
@@ -865,12 +864,20 @@ fn api_close_to_tray() -> bool {
     CLOSE_TO_TRAY.load(Ordering::Relaxed)
 }
 
+#[cfg(desktop)]
 #[tauri::command]
 fn api_autostart_get(app: tauri::AppHandle) -> Result<bool, String> {
     use tauri_plugin_autostart::ManagerExt;
     app.autolaunch().is_enabled().map_err(|e| e.to_string())
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn api_autostart_get(_app: tauri::AppHandle) -> Result<bool, String> {
+    Ok(false)
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 fn api_autostart_set(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
@@ -882,6 +889,13 @@ fn api_autostart_set(app: tauri::AppHandle, enabled: bool) -> Result<(), String>
     }
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+fn api_autostart_set(_app: tauri::AppHandle, _enabled: bool) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 async fn api_update_check(app: tauri::AppHandle) -> Result<Option<String>, String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -893,6 +907,13 @@ async fn api_update_check(app: tauri::AppHandle) -> Result<Option<String>, Strin
     }
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+async fn api_update_check(_app: tauri::AppHandle) -> Result<Option<String>, String> {
+    Ok(None)
+}
+
+#[cfg(desktop)]
 #[tauri::command]
 async fn api_update_install(app: tauri::AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
@@ -906,6 +927,13 @@ async fn api_update_install(app: tauri::AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+#[cfg(mobile)]
+#[tauri::command]
+async fn api_update_install(_app: tauri::AppHandle) -> Result<(), String> {
+    Ok(())
+}
+
+#[cfg(desktop)]
 fn show_main(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.show();
@@ -914,6 +942,7 @@ fn show_main(app: &tauri::AppHandle) {
     }
 }
 
+#[cfg(desktop)]
 fn make_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -993,23 +1022,28 @@ pub fn run() {
     #[cfg(target_os = "windows")]
     adblock::init_env();
 
-    tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
-            use tauri::Emitter;
-            for arg in &argv {
-                if let Some(path) = parse_deeplink(arg) {
-                    show_main(app);
-                    let _ = app.emit("deep-link", path);
+    let mut builder = tauri::Builder::default();
+    #[cfg(desktop)]
+    {
+        builder = builder
+            .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+                use tauri::Emitter;
+                for arg in &argv {
+                    if let Some(path) = parse_deeplink(arg) {
+                        show_main(app);
+                        let _ = app.emit("deep-link", path);
+                    }
                 }
-            }
-        }))
+            }))
+            .plugin(tauri_plugin_autostart::init(
+                tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+                None,
+            ))
+            .plugin(tauri_plugin_updater::Builder::new().build());
+    }
+    builder = builder
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppState {
             client: Client::new(),
             dl: std::sync::Arc::new(downloads::Downloads::new()),
@@ -1034,16 +1068,19 @@ pub fn run() {
             }
         })
         .setup(|_app| {
+            #[cfg(desktop)]
             discord::init();
             if let Some(path) = std::env::args().skip(1).find_map(|a| parse_deeplink(&a)) {
                 if let Ok(mut v) = INITIAL_DEEPLINK.lock() {
                     *v = Some(path);
                 }
             }
+            #[cfg(desktop)]
             {
                 use tauri_plugin_deep_link::DeepLinkExt;
                 let _ = _app.deep_link().register("anix");
             }
+            #[cfg(desktop)]
             if let Err(e) = make_tray(_app.handle()) {
                 eprintln!("[tray] {e}");
             }
@@ -1161,7 +1198,8 @@ pub fn run() {
             api_vpn_start,
             api_vpn_stop,
             api_vpn_start_json
-        ])
+        ]);
+    builder
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

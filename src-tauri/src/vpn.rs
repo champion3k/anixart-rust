@@ -8,8 +8,21 @@ use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, Command};
 
-pub const XRAY_URL: &str =
-    "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip";
+pub fn xray_url() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip"
+    } else if cfg!(target_os = "android") {
+        if cfg!(target_arch = "aarch64") {
+            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-android-arm64-v8a.zip"
+        } else {
+            "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-android-amd64.zip"
+        }
+    } else if cfg!(target_os = "macos") {
+        "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-macos-64.zip"
+    } else {
+        "https://github.com/XTLS/Xray-core/releases/latest/download/Xray-linux-64.zip"
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -30,7 +43,18 @@ fn base_dir() -> PathBuf {
 }
 
 pub fn xray_path() -> PathBuf {
-    base_dir().join("bin").join("xray.exe")
+    if cfg!(target_os = "windows") {
+        base_dir().join("bin").join("xray.exe")
+    } else if cfg!(target_os = "android") {
+        // Android запрещает exec из writable-каталогов: бинарник кладём в jniLibs
+        // и запускаем из nativeLibraryDir (MainActivity экспортирует путь в env).
+        let dir = std::env::var("ANIX_NATIVE_LIB_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| base_dir());
+        dir.join("libxray.so")
+    } else {
+        base_dir().join("bin").join("xray")
+    }
 }
 
 fn config_path() -> PathBuf {
@@ -349,7 +373,7 @@ pub async fn install() -> Result<String, String> {
         return Ok(path.to_string_lossy().into_owned());
     }
     let bytes = http(300)?
-        .get(XRAY_URL)
+        .get(xray_url())
         .send()
         .await
         .map_err(|e| e.to_string())?
@@ -362,13 +386,23 @@ pub async fn install() -> Result<String, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
+    let exe_name = if cfg!(target_os = "windows") {
+        "xray.exe"
+    } else {
+        "xray"
+    };
     for i in 0..ar.len() {
         let mut f = ar.by_index(i).map_err(|e| e.to_string())?;
-        if f.name().to_ascii_lowercase().ends_with("xray.exe") {
-            let tmp = path.with_file_name("xray.download.exe");
+        if f.name().to_ascii_lowercase().ends_with(exe_name) {
+            let tmp = path.with_file_name(format!("{exe_name}.download"));
             let mut buf = Vec::new();
             f.read_to_end(&mut buf).map_err(|e| e.to_string())?;
             std::fs::write(&tmp, buf).map_err(|e| e.to_string())?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+            }
             let mut last = String::new();
             for _ in 0..8 {
                 match std::fs::rename(&tmp, &path) {

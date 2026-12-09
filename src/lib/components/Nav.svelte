@@ -27,7 +27,8 @@
 
 <div class="content" onscroll={onScroll}>
   <header class="nav" class:scrolled class:hidden>
-    <nav>
+    <a class="logo" href="/"><span class="mark"></span><span>Anix</span></a>
+    <nav class="topnav">
       {#each links as l (l.href)}
         <a href={l.href} class:active={page.url.pathname === l.href}>{l.label}</a>
       {/each}
@@ -63,6 +64,15 @@
     </div>
   </header>
 
+  <nav class="bottomnav">
+    {#each links as l (l.href)}
+      <a href={l.href} class:active={page.url.pathname === l.href}>
+        <span class="dot"></span>
+        <span>{l.label}</span>
+      </a>
+    {/each}
+  </nav>
+
   <div class="page">
     {@render children()}
   </div>
@@ -77,6 +87,7 @@
     bottom: 0;
     overflow-y: auto;
     overflow-x: hidden;
+    padding-bottom: var(--bottomnav-h);
   }
   .nav {
     position: sticky;
@@ -209,5 +220,73 @@
   }
   .page {
     min-height: calc(100vh - var(--titlebar-h) - var(--nav-h));
+  }
+  .bottomnav {
+    display: none;
+  }
+  @media (pointer: coarse) {
+    .nav {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      gap: 10px;
+      padding: 0 12px;
+    }
+    .topnav {
+      display: none;
+    }
+    .logo {
+      font-size: 18px;
+    }
+    .right {
+      gap: 6px;
+    }
+    .right .icon:nth-child(-n + 2) {
+      display: none;
+    }
+    .login {
+      padding: 7px 12px;
+      font-size: 0.8em;
+    }
+    .bottomnav {
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      z-index: 60;
+      height: var(--bottomnav-h);
+      padding-bottom: env(safe-area-inset-bottom, 0px);
+      display: flex;
+      align-items: stretch;
+      justify-content: space-evenly;
+      gap: 4px;
+      background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent);
+      backdrop-filter: blur(var(--blur-px)) saturate(1.2);
+      border-top: 1px solid var(--border);
+    }
+    .bottomnav a {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      color: var(--text-2);
+      font-size: 0.68em;
+      font-weight: 600;
+      padding: 4px 2px;
+    }
+    .bottomnav a.active {
+      color: var(--text);
+    }
+    .bottomnav .dot {
+      width: 20px;
+      height: 20px;
+      border-radius: 7px;
+      background: color-mix(in srgb, var(--text) 12%, transparent);
+      position: relative;
+    }
+    .bottomnav a.active .dot {
+      background: var(--accent-grad);
+    }
   }
 </style>

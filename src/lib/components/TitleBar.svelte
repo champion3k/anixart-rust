@@ -74,4 +74,9 @@
     background: #e81123;
     color: #fff;
   }
+  @media (pointer: coarse) {
+    .titlebar {
+      display: none;
+    }
+  }
 </style>

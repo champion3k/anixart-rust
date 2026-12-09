@@ -30,4 +30,13 @@
   --nav-h: 64px;
   --bg-image: none;
   --bg-image-opacity: 0.2;
+  --bottomnav-h: 0px;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --titlebar-h: env(safe-area-inset-top, 0px);
+    --nav-h: 56px;
+    --bottomnav-h: 58px;
+  }
 }
