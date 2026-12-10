@@ -5,6 +5,16 @@
   import Rail from "$lib/components/Rail.svelte";
   import PromoBanner from "$lib/components/PromoBanner.svelte";
   import { img } from "$lib/images";
+  import { platform as tauriPlatform } from "@tauri-apps/plugin-os";
+
+  const mobilePlatform = (() => {
+    try {
+      const p = tauriPlatform();
+      return p === "android" || p === "ios";
+    } catch {
+      return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    }
+  })();
 
   let data = $state<Home | null>(null);
   let uhd = $state<Release[]>([]);
@@ -55,9 +65,9 @@
     load();
   });
 
-  // 4K-рейл тянем фоном после главной; пусто → популярные (апскейл до 4K в плеере доступен всем)
+  // 4K-рейл тянем фоном после главной; на телефонах апскейл недоступен, поэтому не грузим
   $effect(() => {
-    if (loading) return;
+    if (loading || mobilePlatform) return;
     void (async () => {
       uhdLoading = true;
       try {
@@ -135,42 +145,42 @@
         {/if}
         {#if i === 5}
           <PromoBanner {...promos[3]} />
-        {/if}
-        {#if i === 5}
-    <div class="rail4k">
-      <header class="section-head">
-        <h2>В 4K</h2>
-        <a class="uhd-all" href="/catalog?uhd=1">Показать все ›</a>
-      </header>
-      {#if uhdLoading}
-        <div class="sk-cards">
-          {#each Array(6) as _, j (j)}
-            <div class="skeleton sk-card"></div>
-          {/each}
-        </div>
-      {:else if uhd.length}
-        <div class="uhd-wrap">
-          <div class="uhd-row" bind:this={uhdRow} onwheel={wheelUhd}>
-            {#each uhd as r (r.id)}
-              <a class="uhd-card" href="/release/{r.id}">
-                <div class="img" style="background-image:url('{img(r.image || r.poster || "")}')"></div>
-                <div class="fade"></div>
-                <span class="badge uhdbadge">4K</span>
-                <div class="t">{r.title_ru || "—"}</div>
-              </a>
-            {/each}
-          </div>
-          <button class="uhd-arrow left" onclick={() => scrollUhd(-1)} aria-label="Назад">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m15 18-6-6 6-6" /></svg>
-          </button>
-          <button class="uhd-arrow right" onclick={() => scrollUhd(1)} aria-label="Вперёд">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 6 6 6-6 6" /></svg>
-          </button>
-        </div>
-      {:else}
-        <p class="dim">В источниках пока нет нативного 1080p+ — но любой тайтл можно смотреть в 4K через Anime4K (⚙ в плеере)</p>
-      {/if}
-    </div>
+          {#if !mobilePlatform}
+            <div class="rail4k">
+              <header class="section-head">
+                <h2>В 4K</h2>
+                <a class="uhd-all" href="/catalog?uhd=1">Показать все ›</a>
+              </header>
+              {#if uhdLoading}
+                <div class="sk-cards">
+                  {#each Array(6) as _, j (j)}
+                    <div class="skeleton sk-card"></div>
+                  {/each}
+                </div>
+              {:else if uhd.length}
+                <div class="uhd-wrap">
+                  <div class="uhd-row" bind:this={uhdRow} onwheel={wheelUhd}>
+                    {#each uhd as r (r.id)}
+                      <a class="uhd-card" href="/release/{r.id}">
+                        <div class="img" style="background-image:url('{img(r.image || r.poster || "")}')"></div>
+                        <div class="fade"></div>
+                        <span class="badge uhdbadge">4K</span>
+                        <div class="t">{r.title_ru || "—"}</div>
+                      </a>
+                    {/each}
+                  </div>
+                  <button class="uhd-arrow left" onclick={() => scrollUhd(-1)} aria-label="Назад">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m15 18-6-6 6-6" /></svg>
+                  </button>
+                  <button class="uhd-arrow right" onclick={() => scrollUhd(1)} aria-label="Вперёд">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="m9 6 6 6-6 6" /></svg>
+                  </button>
+                </div>
+              {:else}
+                <p class="dim">В источниках пока нет нативного 1080p+ — но любой тайтл можно смотреть в 4K через Anime4K (⚙ в плеере)</p>
+              {/if}
+            </div>
+          {/if}
         {/if}
       {/each}
     </div>

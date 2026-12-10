@@ -48,6 +48,7 @@
   } from "$lib/player/settings.svelte";
   import Controls from "$lib/components/player/Controls.svelte";
   import ProgressRing from "$lib/components/ProgressRing.svelte";
+  import { platform as tauriPlatform } from "@tauri-apps/plugin-os";
   import { A4K_INTENSITY, startA4k, targetHeight as a4kHeight, type A4kSession } from "$lib/player/anime4k";
   import { probeWebGpuAvailable } from "$lib/player/webgpu";
   import { Surround, SURROUND_LABELS, EQ_BANDS, type SurroundMode } from "$lib/player/surround";
@@ -55,6 +56,15 @@
   let { params }: { params: { id: string } } = $props();
 
   const releaseId = Number(params.id);
+  const mobilePlatform = (() => {
+    try {
+      const p = tauriPlatform();
+      return p === "android" || p === "ios";
+    } catch {
+      const ua = navigator.userAgent;
+      return /Android|iPhone|iPad|iPod/i.test(ua);
+    }
+  })();
   const PROGRESS_KEY = "anix.progress.v1";
 
   let release = $state<Release | null>(null);
@@ -892,6 +902,7 @@
   }
 
   $effect(() => {
+    if (mobilePlatform) return;
     if (sourceKind !== "video") return;
     void a4kTick;
     void ps.fit;
@@ -1031,9 +1042,11 @@
           <div>GPU: {stats.mode}</div>
         </div>
       {/if}
-      <button class="q4k" class:on={ps.a4k !== "off"} onclick={toggle2160} title="Апскейл до 2160p (Anime4K)">
-        2160p
-      </button>
+      {#if !mobilePlatform}
+        <button class="q4k" class:on={ps.a4k !== "off"} onclick={toggle2160} title="Апскейл до 2160p (Anime4K)">
+          2160p
+        </button>
+      {/if}
 
       {#if resumePrompt}
         <div class="prompt glass">
@@ -1211,9 +1224,11 @@
           <button class="mrow" onclick={() => (menu = "quality")}>
             <span class="mi">◎</span><span class="mt"><b>Качество</b><small>{qualityLabel}</small></span><span class="mv">›</span>
           </button>
-          <button class="mrow" onclick={() => (menu = "a4k")}>
-            <span class="mi">✦</span><span class="mt"><b>Anime4K</b><small>{A4K_LABELS[ps.a4k] ?? "Выкл"}{ps.a4k !== "off" ? ` · ${A4K_INTENSITY.find((i) => i.id === ps.a4kIntensity)?.label ?? ""} · ${ps.a4kRes === "2160" ? "4K" : ps.a4kRes === "auto" ? "Авто" : ps.a4kRes + "p"}` : ""}</small></span><span class="mv">›</span>
-          </button>
+          {#if !mobilePlatform}
+            <button class="mrow" onclick={() => (menu = "a4k")}>
+              <span class="mi">✦</span><span class="mt"><b>Anime4K</b><small>{A4K_LABELS[ps.a4k] ?? "Выкл"}{ps.a4k !== "off" ? ` · ${A4K_INTENSITY.find((i) => i.id === ps.a4kIntensity)?.label ?? ""} · ${ps.a4kRes === "2160" ? "4K" : ps.a4kRes === "auto" ? "Авто" : ps.a4kRes + "p"}` : ""}</small></span><span class="mv">›</span>
+            </button>
+          {/if}
           <button class="mrow" onclick={() => (menu = "aspect")}>
             <span class="mi">▭</span><span class="mt"><b>Соотношение сторон</b><small>{ps.fit === "cover" ? "Растянуть" : "Авто"}</small></span><span class="mv">›</span>
           </button>

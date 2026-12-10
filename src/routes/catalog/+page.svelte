@@ -4,6 +4,16 @@
   import { apiFilter, apiUhdMore } from "$lib/api";
   import type { Release } from "$lib/types";
   import Card from "$lib/components/Card.svelte";
+  import { platform as tauriPlatform } from "@tauri-apps/plugin-os";
+
+  const mobilePlatform = (() => {
+    try {
+      const p = tauriPlatform();
+      return p === "android" || p === "ios";
+    } catch {
+      return /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    }
+  })();
 
   let statusId = $state<number | null>(null);
   let categoryId = $state<number | null>(null);
@@ -67,6 +77,7 @@
   });
 
   $effect(() => {
+    if (mobilePlatform) return;
     if (page.url.searchParams.get("uhd") === "1" && !only4k) {
       void toggle4k();
     }
@@ -245,9 +256,11 @@
   </div>
 
   <div class="genres scroll-x">
-    <button class="chip chip-4k" class:active={only4k} onclick={toggle4k}>
-      {uhdLoading ? "4K…" : "4K"}
-    </button>
+    {#if !mobilePlatform}
+      <button class="chip chip-4k" class:active={only4k} onclick={toggle4k}>
+        {uhdLoading ? "4K…" : "4K"}
+      </button>
+    {/if}
     {#each GENRES as g (g)}
       <button class="chip" class:active={genres.includes(g)} onclick={() => toggleGenre(g)}>
         {g}
