@@ -45,10 +45,11 @@
 <style>
   .vpn {
     position: fixed;
-    right: 20px;
-    bottom: 20px;
+    right: 16px;
+    bottom: calc(16px + var(--safe-bottom));
+    left: auto;
     z-index: 300;
-    width: min(400px, calc(100vw - 40px));
+    width: min(400px, calc(100vw - 32px));
     padding: 16px 18px;
     border-radius: 16px;
     background: color-mix(in srgb, var(--bg) 88%, transparent);
@@ -56,6 +57,21 @@
     box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
     backdrop-filter: blur(18px) saturate(1.2);
     font-size: 0.92em;
+  }
+  @media (pointer: coarse) {
+    .vpn {
+      right: 12px;
+      left: 12px;
+      bottom: calc(12px + var(--safe-bottom));
+      width: auto;
+      padding: 16px;
+      border-radius: 18px;
+    }
+    .actions button {
+      flex: 1 1 auto;
+      padding: 12px 14px;
+      font-size: 0.9em;
+    }
   }
   .head {
     display: flex;

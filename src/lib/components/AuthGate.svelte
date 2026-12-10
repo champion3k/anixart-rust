@@ -147,6 +147,7 @@
     place-items: center;
     overflow: hidden;
     background: #09090d;
+    padding: var(--safe-top) 12px calc(var(--safe-bottom) + 12px);
   }
   .collage {
     position: absolute;
@@ -183,9 +184,12 @@
   .card {
     position: relative;
     z-index: 2;
-    width: min(420px, calc(100vw - 32px));
-    padding: 26px 28px 20px;
-    border-radius: 16px;
+    width: min(420px, 100%);
+    max-height: 100%;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 24px 22px 18px;
+    border-radius: 18px;
     background: color-mix(in srgb, #141419 92%, transparent);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7);
@@ -194,6 +198,27 @@
     flex-direction: column;
     gap: 10px;
     text-align: center;
+  }
+  @media (pointer: coarse) {
+    .card {
+      padding: 20px 18px 16px;
+      border-radius: 22px;
+    }
+    input {
+      font-size: 16px;
+      padding: 14px 14px;
+      border-radius: 14px;
+    }
+    .submit {
+      padding: 15px 18px;
+      font-size: 1em;
+      border-radius: 14px;
+    }
+    .guest {
+      padding: 15px 18px;
+      font-size: 0.95em;
+      border-radius: 14px;
+    }
   }
   h1 {
     font-size: 1.6em;

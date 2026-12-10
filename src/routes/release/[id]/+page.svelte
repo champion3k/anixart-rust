@@ -240,4 +240,56 @@
     user-select: text;
     word-break: break-all;
   }
+  @media (pointer: coarse) {
+    .release {
+      padding-top: 10px;
+    }
+    .head {
+      gap: 16px;
+      padding: 10px 0 22px;
+    }
+    .poster,
+    .poster-sk {
+      flex: 0 0 118px;
+    }
+    .meta {
+      gap: 10px;
+      padding-top: 0;
+    }
+    h1 {
+      font-size: 1.4em;
+      line-height: 1.18;
+    }
+    .orig {
+      font-size: 0.85em;
+      margin-top: -4px;
+    }
+    .genres,
+    .desc {
+      font-size: 0.88em;
+      line-height: 1.55;
+    }
+    .actions {
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 2px;
+    }
+    .actions .pill.accent {
+      flex: 1 1 100%;
+      justify-content: center;
+      padding: 14px 18px;
+      font-size: 0.95em;
+      min-height: 44px;
+    }
+    .actions .chip {
+      width: 100%;
+      justify-content: center;
+      text-align: center;
+      white-space: normal;
+      line-height: 1.35;
+    }
+    .shots {
+      grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
+    }
+  }
 </style>

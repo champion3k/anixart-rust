@@ -1360,7 +1360,7 @@
     top: var(--titlebar-h);
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--safe-bottom);
     display: flex;
     flex-direction: column;
     background: #000;
@@ -1368,6 +1368,7 @@
   }
   .watch.fs {
     top: 0;
+    bottom: 0;
     z-index: 1000;
   }
   .watch.fs .epsbar {
@@ -1482,7 +1483,7 @@
     white-space: nowrap;
   }
   .bar {
-    padding: 10px 16px 12px;
+    padding: 10px 16px calc(12px + var(--safe-bottom));
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -1934,6 +1935,99 @@
   @media (max-width: 1100px) {
     .setglass {
       bottom: 170px;
+    }
+  }
+  @media (pointer: coarse) {
+    .top {
+      padding: calc(10px + var(--safe-top)) 12px 10px;
+    }
+    .tbtn {
+      width: 40px;
+      height: 40px;
+    }
+    .prompt {
+      top: calc(54px + var(--safe-top));
+      left: 12px;
+      right: 12px;
+      transform: none;
+      padding: 14px;
+    }
+    .pbtns button {
+      flex: 1;
+    }
+    .stats {
+      top: calc(54px + var(--safe-top));
+      left: 12px;
+      right: 12px;
+      white-space: normal;
+    }
+    .bar {
+      padding: 10px 12px calc(12px + var(--safe-bottom));
+    }
+    .row {
+      align-items: stretch;
+      gap: 10px;
+    }
+    .left,
+    .right,
+    .dl {
+      width: 100%;
+    }
+    .player-select {
+      max-width: none;
+      flex: 1 1 100%;
+      min-height: 40px;
+    }
+    .pill.small,
+    .small {
+      padding: 12px 16px;
+      font-size: 0.88em;
+      flex: 1 1 auto;
+      min-height: 40px;
+    }
+    .ep {
+      height: 38px;
+      min-width: 44px;
+      padding: 0 12px;
+      font-size: 0.88em;
+    }
+    .eps {
+      padding-bottom: 4px;
+    }
+    .setglass {
+      right: 10px;
+      left: 10px;
+      bottom: 180px;
+      min-width: 0;
+      max-height: calc(100% - 230px);
+      overflow-y: auto;
+      -webkit-overflow-scrolling: touch;
+      padding: 12px;
+    }
+    .subpanel {
+      position: fixed;
+      left: 10px;
+      right: 10px;
+      bottom: calc(180px + var(--safe-bottom));
+      width: auto;
+      max-height: min(72vh, calc(100vh - 260px));
+      z-index: 12;
+      border-radius: 18px;
+    }
+    .opt {
+      padding: 12px 12px;
+      font-size: 0.9em;
+      min-height: 40px;
+    }
+    .mrow {
+      padding: 12px;
+      min-height: 44px;
+    }
+    .eqv {
+      height: 170px;
+    }
+    .eqcol input {
+      height: 124px;
     }
   }
 </style>

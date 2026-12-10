@@ -16,8 +16,7 @@
   --radius: 14px;
   --radius-lg: 22px;
   --card-w: 190px;
-  --hero-h: 520px;
-  --blur-px: 18px;
+  --hero-h: 520px;  --blur-px: 18px;
   --glass: 0.6;
   --gap: 14px;
   --font-scale: 1;
@@ -31,12 +30,19 @@
   --bg-image: none;
   --bg-image-opacity: 0.2;
   --bottomnav-h: 0px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media (pointer: coarse) {
   :root {
-    --titlebar-h: env(safe-area-inset-top, 0px);
+    --titlebar-h: var(--safe-top);
     --nav-h: 56px;
     --bottomnav-h: 58px;
+    --card-w: 152px;
+    --hero-h: 340px;
+    --gap: 10px;
+    --radius: 12px;
+    --radius-lg: 16px;
   }
 }

@@ -316,7 +316,7 @@
     top: 0;
     right: 0;
     bottom: 0;
-    width: 380px;
+    width: min(380px, 100%);
     z-index: 100;
     background: color-mix(in srgb, var(--bg-2) 92%, transparent);
     backdrop-filter: blur(calc(var(--blur-px) * 1.5));
@@ -330,7 +330,7 @@
     align-items: center;
     justify-content: space-between;
     gap: 12px;
-    padding: 18px 20px;
+    padding: calc(14px + var(--safe-top)) 20px 14px;
     border-bottom: 1px solid var(--border);
     background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 9%, transparent), transparent);
   }
@@ -376,7 +376,8 @@
   }
   .body {
     overflow-y: auto;
-    padding: 14px 14px 28px;
+    -webkit-overflow-scrolling: touch;
+    padding: 14px 14px calc(28px + var(--safe-bottom));
     display: flex;
     flex-direction: column;
     gap: 10px;

@@ -18,6 +18,8 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
   user-select: none;
+  overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 /* фон-картинка под всем контентом */
@@ -48,6 +50,7 @@ button {
   cursor: pointer;
   border: 0;
   background: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 input,
@@ -277,4 +280,30 @@ textarea:focus {
 select option {
   background: var(--bg-2);
   color: var(--text);
+}
+
+@media (pointer: coarse) {
+  input,
+  select,
+  textarea,
+  button {
+    touch-action: manipulation;
+  }
+  input[type="text"],
+  input[type="password"],
+  select,
+  textarea {
+    font-size: 16px;
+    padding: 11px 12px;
+    border-radius: 12px;
+  }
+  .scroll-x,
+  .scroller {
+    -webkit-overflow-scrolling: touch;
+  }
+  :where(.home, .catalog, .schedule, .downloads, .lists, .diag, .wrap, .page) {
+    padding-left: 14px !important;
+    padding-right: 14px !important;
+    padding-bottom: calc(28px + var(--safe-bottom)) !important;
+  }
 }

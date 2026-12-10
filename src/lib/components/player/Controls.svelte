@@ -345,4 +345,47 @@
       display: none;
     }
   }
+  @media (pointer: coarse) {
+    .bar {
+      padding: 8px 12px calc(10px + var(--safe-bottom));
+    }
+    .seek {
+      padding: 10px 0 8px;
+    }
+    .track {
+      height: 7px;
+    }
+    .head {
+      width: 17px;
+      height: 17px;
+    }
+    .ctl {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+    }
+    .left,
+    .right {
+      gap: 2px;
+    }
+    .mini {
+      height: 40px;
+      padding: 6px 9px;
+      font-size: 0.9em;
+    }
+    .skipbtn {
+      padding: 12px 16px;
+      font-size: 0.9em;
+    }
+    .volrange {
+      display: none;
+    }
+    .vol .ctl {
+      margin-right: 2px;
+    }
+    .ctl[title="Картинка в картинке"],
+    .ctl[title^="Поверх всех окон"] {
+      display: none;
+    }
+  }
 </style>

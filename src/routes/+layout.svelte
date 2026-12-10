@@ -167,6 +167,15 @@
     position: fixed;
     inset: var(--titlebar-h) 0 0 0;
   }
+  @media (pointer: coarse) {
+    .update-toast {
+      right: 12px;
+      left: 12px;
+      bottom: calc(12px + var(--safe-bottom));
+      padding: 14px;
+      text-align: center;
+    }
+  }
   .update-toast {
     position: fixed;
     right: 18px;
