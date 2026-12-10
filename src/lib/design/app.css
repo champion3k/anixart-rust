@@ -120,6 +120,7 @@ h3 {
 .pill.ghost {
   background: color-mix(in srgb, var(--text) 13%, transparent);
   color: var(--text);
+  -webkit-backdrop-filter: blur(var(--blur-px));
   backdrop-filter: blur(var(--blur-px));
 }
 .pill.ghost:hover {
@@ -182,6 +183,7 @@ h3 {
 /* стеклянная панель */
 .glass {
   background: color-mix(in srgb, var(--bg-2) calc(var(--glass) * 100%), transparent);
+  -webkit-backdrop-filter: blur(var(--blur-px)) saturate(1.2);
   backdrop-filter: blur(var(--blur-px)) saturate(1.2);
   border: 1px solid var(--border);
 }
@@ -296,14 +298,16 @@ select option {
     font-size: 16px;
     padding: 11px 12px;
     border-radius: 12px;
+    -webkit-user-select: text;
+    user-select: text;
   }
   .scroll-x,
   .scroller {
     -webkit-overflow-scrolling: touch;
   }
   :where(.home, .catalog, .schedule, .downloads, .lists, .diag, .wrap, .page) {
-    padding-left: 14px !important;
-    padding-right: 14px !important;
+    padding-left: calc(14px + var(--safe-left)) !important;
+    padding-right: calc(14px + var(--safe-right)) !important;
     padding-bottom: calc(28px + var(--safe-bottom)) !important;
   }
 }

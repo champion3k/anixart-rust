@@ -1703,6 +1703,7 @@
     background: color-mix(in srgb, var(--bg-2) 94%, transparent);
     border: 1px solid var(--border);
     box-shadow: var(--shadow);
+    -webkit-backdrop-filter: blur(calc(var(--blur-px) * 1.5));
     backdrop-filter: blur(calc(var(--blur-px) * 1.5));
     display: flex;
     flex-direction: column;
@@ -1887,6 +1888,7 @@
     color: #fff;
     background: rgba(0, 0, 0, 0.45);
     border: 1px solid rgba(255, 255, 255, 0.25);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
   }
   .q4k:hover {

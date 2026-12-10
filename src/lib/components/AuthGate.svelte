@@ -193,6 +193,7 @@
     background: color-mix(in srgb, #141419 92%, transparent);
     border: 1px solid rgba(255, 255, 255, 0.08);
     box-shadow: 0 30px 90px rgba(0, 0, 0, 0.7);
+    -webkit-backdrop-filter: blur(14px);
     backdrop-filter: blur(14px);
     display: flex;
     flex-direction: column;

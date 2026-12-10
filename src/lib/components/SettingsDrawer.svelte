@@ -319,6 +319,7 @@
     width: min(380px, 100%);
     z-index: 100;
     background: color-mix(in srgb, var(--bg-2) 92%, transparent);
+    -webkit-backdrop-filter: blur(calc(var(--blur-px) * 1.5));
     backdrop-filter: blur(calc(var(--blur-px) * 1.5));
     border-left: 1px solid var(--border);
     box-shadow: -18px 0 50px rgba(0, 0, 0, 0.45);

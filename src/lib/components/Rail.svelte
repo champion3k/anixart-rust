@@ -67,6 +67,7 @@
     align-items: center;
     justify-content: center;
     background: color-mix(in srgb, var(--bg-2) 75%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur-px));
     backdrop-filter: blur(var(--blur-px));
     border: 1px solid var(--border);
     color: var(--text);

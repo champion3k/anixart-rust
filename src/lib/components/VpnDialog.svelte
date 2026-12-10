@@ -55,6 +55,7 @@
     background: color-mix(in srgb, var(--bg) 88%, transparent);
     border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
     box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5);
+    -webkit-backdrop-filter: blur(18px) saturate(1.2);
     backdrop-filter: blur(18px) saturate(1.2);
     font-size: 0.92em;
   }

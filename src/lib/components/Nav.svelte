@@ -95,7 +95,7 @@
     bottom: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding-bottom: var(--bottomnav-h);
+    padding-bottom: calc(var(--bottomnav-h) + var(--safe-bottom));
   }
   .nav {
     position: sticky;
@@ -113,6 +113,7 @@
   }
   .nav.scrolled {
     background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent);
+    -webkit-backdrop-filter: blur(var(--blur-px)) saturate(1.2);
     backdrop-filter: blur(var(--blur-px)) saturate(1.2);
     box-shadow: 0 6px 24px rgba(0, 0, 0, 0.25);
   }
@@ -260,13 +261,14 @@
       right: 0;
       bottom: 0;
       z-index: 60;
-      height: var(--bottomnav-h);
-      padding-bottom: env(safe-area-inset-bottom, 0px);
+      height: calc(var(--bottomnav-h) + var(--safe-bottom));
+      padding: 0 calc(4px + var(--safe-left)) var(--safe-bottom) calc(4px + var(--safe-right));
       display: flex;
       align-items: stretch;
       justify-content: space-evenly;
       gap: 4px;
       background: color-mix(in srgb, var(--bg) calc(var(--glass) * 100%), transparent);
+      -webkit-backdrop-filter: blur(var(--blur-px)) saturate(1.2);
       backdrop-filter: blur(var(--blur-px)) saturate(1.2);
       border-top: 1px solid var(--border);
     }

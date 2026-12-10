@@ -248,6 +248,7 @@
     color: #fff;
     background: rgba(0, 0, 0, 0.62);
     border: 1px solid rgba(255, 255, 255, 0.22);
+    -webkit-backdrop-filter: blur(8px);
     backdrop-filter: blur(8px);
     opacity: 0;
     transition: opacity 0.15s ease, background 0.15s ease;

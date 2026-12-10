@@ -190,6 +190,7 @@
     font-size: 0.88em;
     font-weight: 600;
     box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+    -webkit-backdrop-filter: blur(12px);
     backdrop-filter: blur(12px);
     cursor: pointer;
   }

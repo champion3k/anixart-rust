@@ -573,6 +573,7 @@
     inset: 0;
     z-index: 200;
     background: rgba(0, 0, 0, 0.55);
+    -webkit-backdrop-filter: blur(2px);
     backdrop-filter: blur(2px);
   }
   .modal {

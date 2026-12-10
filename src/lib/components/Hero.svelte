@@ -206,6 +206,7 @@
     color: color-mix(in srgb, var(--text) 92%, transparent);
     background: color-mix(in srgb, var(--bg) 55%, transparent);
     border: 1px solid color-mix(in srgb, var(--text) 12%, transparent);
+    -webkit-backdrop-filter: blur(var(--blur-px));
     backdrop-filter: blur(var(--blur-px));
   }
   .badge.grade {
