@@ -148,18 +148,15 @@
     let recentPool: Release[] = [];
 
     // списки (смотрю + просмотрено) и история — параллельно
-    const listJobs = [1, 3].map((st) =>
-      Promise.all([listPage(st, 0), listPage(st, 1), listPage(st, 2)])
+    const listJobs = Promise.all(
+      [1, 3].flatMap((status) => [0, 1, 2].map((page) => listPage(status, page))),
     );
-    const histJobs = [0, 1, 2].map((p) =>
-      apiRawGet(`history/${p}`).catch(() => null)
+    const histJobs = Promise.all(
+      [0, 1, 2].map((page) => apiRawGet(`history/${page}`).catch(() => null)),
     );
-    const [l1, l3, h0, h1, h2] = await Promise.all([
-      ...listJobs,
-      ...histJobs,
-    ]);
+    const [lists, history] = await Promise.all([listJobs, histJobs]);
 
-    for (const arr of [l1, l3].flat()) {
+    for (const arr of lists) {
       for (const r of arr ?? []) {
         for (const g of (r.genres ?? "").split(",").map((s) => s.trim())) {
           if (!g) continue;
@@ -187,7 +184,7 @@
       }));
 
     // динамика: история просмотров по дням
-    const hist: Release[] = [h0, h1, h2].filter(Boolean).flatMap((r) => (r?.content ?? []) as Release[]);
+    const hist = history.flatMap((r) => (r?.content ?? []) as Release[]);
     const days = new Map<string, number>();
     const today = new Date();
     for (let i = 9; i >= 0; i--) {

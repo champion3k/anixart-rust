@@ -4,7 +4,7 @@
 
 use futures::stream::StreamExt;
 use regex::Regex;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
@@ -14,7 +14,7 @@ const UA: &str =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const CONCURRENCY: usize = 6;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", tag = "status")]
 pub enum JobState {
     Queued,
@@ -33,7 +33,7 @@ pub enum JobState {
     Canceled,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Job {
     pub id: u64,
@@ -42,7 +42,7 @@ pub struct Job {
     pub episode_name: String,
     pub position: i64,
     pub quality: u16,
-    #[serde(flatten)]
+    #[serde(rename = "status")]
     pub state: JobState,
 }
 
@@ -82,10 +82,52 @@ fn base_of(url: &str) -> &str {
 impl Downloads {
     pub fn new() -> Self {
         let home = std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into());
-        let root = PathBuf::from(home).join("Videos").join("Anix");
+        Self::from_root(PathBuf::from(home).join("Videos").join("Anix"))
+    }
+
+    fn from_root(root: PathBuf) -> Self {
+        let mut jobs = Vec::new();
+        let mut next_id = 1;
+        if let Ok(releases) = std::fs::read_dir(&root) {
+            for entry in releases.flatten() {
+                let Ok(downloads) = std::fs::read_dir(entry.path()) else {
+                    continue;
+                };
+                for download in downloads.flatten() {
+                    let name = download.file_name();
+                    let Some(id) = name.to_str()
+                        .and_then(|s| s.strip_prefix("job-"))
+                        .and_then(|s| s.parse::<u64>().ok())
+                    else {
+                        continue;
+                    };
+                    next_id = next_id.max(id.saturating_add(1));
+                    let dir = download.path();
+                    let job = std::fs::read(dir.join("job.json"))
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Job>(&bytes).ok());
+                    let Some(job) = job else {
+                        continue;
+                    };
+                    let JobState::Done { path, .. } = &job.state else {
+                        continue;
+                    };
+                    let media = Path::new(path);
+                    if job.id == id && entry.file_name() == job.release_id.to_string().as_str()
+                        && media.parent() == Some(dir.as_path()) && media.is_file()
+                    {
+                        jobs.push(Arc::new(Mutex::new(JobInner {
+                            meta: job,
+                            cancel: Arc::new(AtomicBool::new(false)),
+                        })));
+                    }
+                }
+            }
+        }
+        jobs.sort_by_key(|j| j.lock().unwrap().meta.id);
         Self {
-            jobs: Arc::new(Mutex::new(Vec::new())),
-            next_id: AtomicU64::new(1),
+            jobs: Arc::new(Mutex::new(jobs)),
+            next_id: AtomicU64::new(next_id),
             root,
         }
     }
@@ -103,7 +145,7 @@ impl Downloads {
             .collect()
     }
 
-    pub(crate) fn set_state(&self, id: u64, state: JobState) {
+    fn set_state(&self, id: u64, state: JobState) {
         for j in self.jobs.lock().unwrap().iter() {
             let mut j = j.lock().unwrap();
             if j.meta.id == id {
@@ -113,7 +155,7 @@ impl Downloads {
         }
     }
 
-    pub(crate) fn canceled(&self, id: u64) -> bool {
+    fn canceled(&self, id: u64) -> bool {
         for j in self.jobs.lock().unwrap().iter() {
             let j = j.lock().unwrap();
             if j.meta.id == id {
@@ -124,30 +166,45 @@ impl Downloads {
     }
     pub fn cancel(&self, id: u64) {
         for j in self.jobs.lock().unwrap().iter() {
-            let mut j = j.lock().unwrap();
+            let j = j.lock().unwrap();
             if j.meta.id == id {
                 j.cancel.store(true, Ordering::Relaxed);
-                if !matches!(j.meta.state, JobState::Done { .. }) {
-                    j.meta.state = JobState::Canceled;
-                }
                 return;
             }
         }
     }
 
-    pub fn remove(&self, id: u64, delete_files: bool) {
+    pub fn job_dir(&self, release_id: i64, id: u64) -> PathBuf {
+        self.root.join(release_id.to_string()).join(format!("job-{id}"))
+    }
+
+    pub fn remove(&self, id: u64, delete_files: bool) -> Result<(), String> {
         let mut jobs = self.jobs.lock().unwrap();
         if let Some(pos) = jobs.iter().position(|j| j.lock().unwrap().meta.id == id) {
-            let j = jobs.remove(pos);
-            if delete_files {
-                let dir = self.root.join(j.lock().unwrap().meta.release_id.to_string());
-                let _ = std::fs::remove_dir_all(dir);
+            {
+                let job = jobs[pos].lock().unwrap();
+                if matches!(job.meta.state, JobState::Queued | JobState::Running { .. }) {
+                    return Err("Сначала отмените загрузку".into());
+                }
+                let dir = self.job_dir(job.meta.release_id, id);
+                let result = if delete_files {
+                    std::fs::remove_dir_all(dir)
+                } else {
+                    std::fs::remove_file(dir.join("job.json"))
+                };
+                if let Err(e) = result {
+                    if e.kind() != std::io::ErrorKind::NotFound {
+                        return Err(e.to_string());
+                    }
+                }
             }
+            jobs.remove(pos);
         }
+        Ok(())
     }
 
     pub async fn start(
-        &self,
+        self: &Arc<Self>,
         release_id: i64,
         release_title: String,
         episode_name: String,
@@ -169,22 +226,22 @@ impl Downloads {
             },
             cancel: Arc::new(AtomicBool::new(false)),
         }));
-        self.jobs.lock().unwrap().push(inner);
+        self.jobs.lock().unwrap().push(Arc::clone(&inner));
 
-        let this = Arc::new(DownloadsHandle { dl: std::ptr::from_ref(self) });
-        let dir = self.root.join(release_id.to_string());
+        let this = Arc::clone(self);
+        let dir = self.job_dir(release_id, id);
         tokio::spawn(async move {
             let res = if provider.as_deref() == Some("aniboom") {
                 this.set_state(id, JobState::Running { done: 0, total: 0, label: "AniBoom…".into() });
-                hls_run(this.clone(), id, dir, position, url).await
+                hls_run(this.clone(), id, &dir, position, url).await
             } else if iframe {
                 match crate::kodik::resolve(&url).await {
                     Ok(r) => {
                         this.set_state(id, JobState::Running { done: 0, total: 0, label: "резолв Kodik…".into() });
                         if let Some(hls) = r.hls_url {
-                            hls_run(this.clone(), id, dir, position, hls).await
+                            hls_run(this.clone(), id, &dir, position, hls).await
                         } else if let Some(mp4) = r.mp4_url {
-                            direct_run(this.clone(), id, dir, position, mp4).await
+                            direct_run(this.clone(), id, &dir, position, mp4).await
                         } else {
                             Err("поток не найден".into())
                         }
@@ -192,13 +249,30 @@ impl Downloads {
                     Err(e) => Err(e),
                 }
             } else if url.contains(".m3u8") {
-                hls_run(this.clone(), id, dir, position, url).await
+                hls_run(this.clone(), id, &dir, position, url).await
             } else {
-                direct_run(this.clone(), id, dir, position, url).await
+                direct_run(this.clone(), id, &dir, position, url).await
             };
-            match res {
-                Ok(state) => this.set_state(id, state),
-                Err(e) => this.set_state(id, JobState::Failed { message: e }),
+            let mut job = inner.lock().unwrap();
+            if job.cancel.load(Ordering::Relaxed) {
+                let _ = std::fs::remove_dir_all(&dir);
+                job.meta.state = JobState::Canceled;
+            } else {
+                job.meta.state = match res {
+                    Ok(state) => state,
+                    Err(message) => JobState::Failed { message },
+                };
+                if matches!(job.meta.state, JobState::Done { .. }) {
+                    let manifest = dir.join("job.json");
+                    let temporary = dir.join("job.json.tmp");
+                    let saved = serde_json::to_vec(&job.meta)
+                        .map_err(|e| e.to_string())
+                        .and_then(|bytes| std::fs::write(&temporary, bytes).map_err(|e| e.to_string()))
+                        .and_then(|()| std::fs::rename(temporary, manifest).map_err(|e| e.to_string()));
+                    if let Err(message) = saved {
+                        job.meta.state = JobState::Failed { message };
+                    }
+                }
             }
         });
 
@@ -206,27 +280,52 @@ impl Downloads {
     }
 }
 
-struct DownloadsHandle {
-    dl: *const Downloads,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-// SAFETY: указатель на состояние приложения ('static); задачи завершаются до Drop
-unsafe impl Send for DownloadsHandle {}
-unsafe impl Sync for DownloadsHandle {}
+    #[test]
+    fn restores_completed_jobs_and_removes_only_the_selected_episode() {
+        let root = std::env::temp_dir().join(format!(
+            "anix-download-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+        ));
+        let downloads = Downloads::from_root(root.clone());
+        for id in [1, 2] {
+            let dir = downloads.job_dir(44, id);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join(format!("ep{id}.mp4"));
+            std::fs::write(&path, [0]).unwrap();
+            let job = Job {
+                id,
+                release_id: 44,
+                release_title: "Title".into(),
+                episode_name: format!("Episode {id}"),
+                position: id as i64,
+                quality: 0,
+                state: JobState::Done { path: path.to_string_lossy().into_owned(), size: 1 },
+            };
+            let json = serde_json::to_value(&job).unwrap();
+            assert_eq!(json["status"]["status"], "done");
+            std::fs::write(dir.join("job.json"), serde_json::to_vec(&job).unwrap()).unwrap();
+        }
 
-impl DownloadsHandle {
-    pub(crate) fn set_state(&self, id: u64, state: JobState) {
-        unsafe { (*self.dl).set_state(id, state) }
-    }
-    pub(crate) fn canceled(&self, id: u64) -> bool {
-        unsafe { (*self.dl).canceled(id) }
+        let restored = Downloads::from_root(root.clone());
+        assert_eq!(restored.list().len(), 2);
+        assert_eq!(restored.next_id.load(Ordering::Relaxed), 3);
+        restored.remove(1, true).unwrap();
+        assert!(!restored.job_dir(44, 1).exists());
+        assert!(restored.job_dir(44, 2).join("ep2.mp4").is_file());
+        assert_eq!(Downloads::from_root(root.clone()).list()[0].id, 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
 
 async fn direct_run(
-    dl: Arc<DownloadsHandle>,
+    dl: Arc<Downloads>,
     id: u64,
-    dir: PathBuf,
+    dir: &Path,
     position: i64,
     url: String,
 ) -> Result<JobState, String> {
@@ -260,9 +359,9 @@ async fn direct_run(
 }
 
 async fn hls_run(
-    dl: Arc<DownloadsHandle>,
+    dl: Arc<Downloads>,
     id: u64,
-    dir: PathBuf,
+    dir: &Path,
     position: i64,
     manifest_url: String,
 ) -> Result<JobState, String> {

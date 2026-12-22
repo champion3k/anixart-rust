@@ -2,8 +2,9 @@
   import {
     fmtTime,
     type PlayerSettings,
-    type SkipRange,
+    keyLabel,
   } from "$lib/player/settings.svelte";
+  import type { SkipMarks } from "$lib/types";
 
   let {
     paused = $bindable(true),
@@ -41,7 +42,7 @@
     buffered?: { start: number; end: number }[];
     quality?: string;
     qualities?: string[];
-    skip?: { opening: SkipRange | null; ending: SkipRange | null } | null;
+    skip?: SkipMarks | null;
     hasNext?: boolean;
     alwaysOnTop: boolean;
     onTogglePlay: () => void;
@@ -112,10 +113,10 @@
       {#each bufferedPcts as b, i (i)}
         <span class="buf" style="left:{b.left}%; width:{b.width}%"></span>
       {/each}
-      {#if skip?.opening}
+      {#if duration > 0 && skip?.opening}
         <span class="op" style="left:{(skip.opening.start / duration) * 100}%; width:{((skip.opening.end - skip.opening.start) / duration) * 100}%"></span>
       {/if}
-      {#if skip?.ending}
+      {#if duration > 0 && skip?.ending}
         <span class="ed" style="left:{(skip.ending.start / duration) * 100}%; width:{((skip.ending.end - skip.ending.start) / duration) * 100}%"></span>
       {/if}
       <span class="fill" style="width:{progressPct}%"></span>
@@ -128,7 +129,7 @@
 
   <div class="row">
     <div class="left">
-      <button class="ctl" title="{settings.playPauseCode === 'Space' ? 'Пробел' : 'Плей/пауза'}" onclick={onTogglePlay}>
+      <button class="ctl" title="Пауза / воспроизведение ({keyLabel(settings.keys.playPause)})" onclick={onTogglePlay}>
         {#if paused}
           <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
         {:else}

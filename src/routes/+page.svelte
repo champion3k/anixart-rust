@@ -18,7 +18,7 @@
 
   let data = $state<Home | null>(null);
   let uhd = $state<Release[]>([]);
-  let uhdRow: HTMLElement | null = null;
+  let uhdRow = $state<HTMLElement | null>(null);
 
   function scrollUhd(dir: number) {
     uhdRow?.scrollBy({ left: dir * (uhdRow.clientWidth * 0.8), behavior: "smooth" });
@@ -51,35 +51,26 @@
     loading = false;
   }
 
-  async function loadUhd() {
-    uhdLoading = true;
-    try {
-      uhd = await apiUhdList();
-    } catch {
-      uhd = [];
-    }
-    uhdLoading = false;
-  }
-
   $effect(() => {
     load();
   });
 
   // 4K-рейл тянем фоном после главной; на телефонах апскейл недоступен, поэтому не грузим
   $effect(() => {
-    if (loading || mobilePlatform) return;
+    if (loading || !data || error || mobilePlatform) return;
+    let active = true;
+    uhdLoading = true;
     void (async () => {
-      uhdLoading = true;
       try {
-        uhd = await apiUhdList();
+        const matches = await apiUhdList();
+        if (active) uhd = matches;
       } catch {
-        uhd = [];
+        if (active) uhd = [];
+      } finally {
+        if (active) uhdLoading = false;
       }
-      if (uhd.length === 0) {
-        uhd = (data?.rails[1]?.items ?? []).slice(0, 6);
-      }
-      uhdLoading = false;
     })();
+    return () => { active = false; };
   });
 
   const promos = [
@@ -177,7 +168,7 @@
                   </button>
                 </div>
               {:else}
-                <p class="dim">В источниках пока нет нативного 1080p+ — но любой тайтл можно смотреть в 4K через Anime4K (⚙ в плеере)</p>
+                <p class="dim">Сейчас нет подтверждённых тайтлов с поддержкой 4K-апскейла.</p>
               {/if}
             </div>
           {/if}

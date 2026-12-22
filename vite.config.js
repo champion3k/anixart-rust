@@ -2,11 +2,22 @@ import { defineConfig } from "vite";
 import { sveltekit } from "@sveltejs/kit/vite";
 // @ts-expect-error type error without @types/node package
 import process from "node:process";
+// @ts-expect-error type error without @types/node package
+import { fileURLToPath } from "node:url";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [sveltekit()],
+  resolve: {
+    alias: [
+      // The pinned package declares an invalid exports target. Use its published entry.
+      {
+        find: /^binauralfir$/,
+        replacement: fileURLToPath(new URL("./node_modules/binauralfir/binaural-fir.js", import.meta.url)),
+      },
+    ],
+  },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
   //

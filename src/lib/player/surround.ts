@@ -73,20 +73,13 @@ function hrirDataset(ctx: AudioContext) {
   return pts;
 }
 
-type Binaural = {
-  input: AudioNode;
-  connect: (n: AudioNode) => unknown;
-  HRTFDataset: unknown;
-  setPosition: (az: number, el: number, dist: number) => void;
-};
-
 async function ircamMatrix(
   ctx: AudioContext,
   source: AudioNode,
   layout: "5.1" | "7.1",
   out: AudioNode,
 ): Promise<{ nodes: AudioNode[]; dispose: () => void }> {
-  const BinauralFIR = (await import("binauralfir")).default as any;
+  const { default: BinauralFIR } = await import("binauralfir");
   const dataset = hrirDataset(ctx);
   const split = ctx.createChannelSplitter(2);
   source.connect(split);
@@ -168,7 +161,7 @@ async function ircamMatrix(
   master.connect(out);
 
   const nodes: AudioNode[] = [split, L, R, c, sl, sr, lfeLp, lfe, master];
-  for (const sp of speakers) {
+  const filters = speakers.map((sp) => {
     const fir = new BinauralFIR({ audioContext: ctx });
     fir.HRTFDataset = dataset;
     fir.setPosition(sp.az, sp.el, 1);
@@ -177,11 +170,13 @@ async function ircamMatrix(
     sp.node.connect(g);
     g.connect(fir.input);
     fir.connect(master);
-    nodes.push(g, fir as unknown as AudioNode);
-  }
+    nodes.push(g);
+    return fir;
+  });
   return {
     nodes,
     dispose: () => {
+      for (const filter of filters) filter.disconnect(master);
       for (const n of nodes) {
         try { n.disconnect(); } catch { /* ignore */ }
       }

@@ -28,10 +28,11 @@
   let uhdItems = $state<Release[]>([]);
   let uhdLoading = $state(false);
   let uhdPage = 1;
-  let uhdHasMore = true;
   let uhdMoreLoading = $state(false);
   let uhdLoaded = false;
-  let page_ = $state(1);
+  let uhdError = $state<string | null>(null);
+  let nextPage = 1;
+  let requestId = 0;
   let loading = $state(true);
   let loadingMore = $state(false);
   let error = $state<string | null>(null);
@@ -63,82 +64,76 @@
     { v: 2, label: "По году" },
   ];
 
-  const YEARS = Array.from({ length: 2026 - 1990 + 1 }, (_, i) => 2026 - i);
+  const latestYear = new Date().getFullYear() + 1;
+  const YEARS = Array.from({ length: latestYear - 1990 + 1 }, (_, i) => latestYear - i);
 
   // жанр из ссылки баннера категории (только при реальном изменении)
   const genreParam = $derived(page.url.searchParams.get("genre"));
 
   $effect(() => {
     const g = genreParam;
-    const want = g ? [g] : [];
-    if (genres.join("\u0000") !== want.join("\u0000")) {
-      genres = want;
-    }
+    genres = g ? [g] : [];
   });
 
+  const uhdParam = $derived(page.url.searchParams.get("uhd") === "1");
   $effect(() => {
-    if (mobilePlatform) return;
-    if (page.url.searchParams.get("uhd") === "1" && !only4k) {
-      void toggle4k();
-    }
+    only4k = !mobilePlatform && uhdParam;
   });
 
-  async function load(reset: boolean) {
-    if (only4k) {
-      loading = false;
-      loadingMore = false;
-      return;
-    }
-    if (reset) {
-      page_ = 1;
-      hasMore = true;
-      loading = true;
-    } else {
-      if (loadingMore || !hasMore) return;
-      loadingMore = true;
-    }
+  const filters = $derived({ statusId, categoryId, sort, genres, startYear: yearFrom, endYear: yearTo });
+
+  async function loadPage(reset: boolean) {
+    if (only4k || (!reset && (loading || loadingMore || !hasMore))) return;
+    const request = ++requestId;
+    const requestedPage = reset ? 1 : nextPage;
+    loading = reset;
+    loadingMore = !reset;
     error = null;
     try {
-      const fresh = await apiFilter(page_, {
-        statusId,
-        categoryId,
-        sort,
-        genres,
-        startYear: yearFrom,
-        endYear: yearTo,
+      const fresh = await apiFilter(requestedPage, filters);
+      if (request !== requestId) return;
+      const existing = reset ? [] : items;
+      const seen = new Set(existing.map((r) => r.id));
+      const unique = fresh.filter((r) => {
+        if (seen.has(r.id)) return false;
+        seen.add(r.id);
+        return true;
       });
-      items = reset ? fresh : [...items, ...fresh];
+      items = [...existing, ...unique];
       hasMore = fresh.length >= 20;
-      page_ += 1;
+      nextPage = requestedPage + 1;
     } catch (e) {
-      error = String(e);
+      if (request === requestId) error = String(e);
+    } finally {
+      if (request === requestId) {
+        loading = false;
+        loadingMore = false;
+      }
     }
-    loading = false;
-    loadingMore = false;
   }
 
   $effect(() => {
-    void statusId;
-    void categoryId;
-    void sort;
-    void genres;
-    void yearFrom;
-    void yearTo;
-    // дебаунс: быстрые щелчки по фильтрам не бомбят API
-    const t = setTimeout(() => load(true), 250);
-    return () => clearTimeout(t);
+    if (only4k) return;
+    void filters;
+    loading = true;
+    loadingMore = false;
+    error = null;
+    items = [];
+    nextPage = 1;
+    const t = setTimeout(() => void loadPage(true), 250);
+    return () => {
+      clearTimeout(t);
+      requestId++;
+    };
   });
 
-  // бесконечная лента
   let sentinel = $state<HTMLElement | null>(null);
   $effect(() => {
     const el = sentinel;
-    if (!el) return;
+    if (!el || loading || loadingMore || !hasMore || error || query.trim()) return;
     const io = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting && !loading && !loadingMore && hasMore && !error) {
-          load(false);
-        }
+        if (entries.some((entry) => entry.isIntersecting)) void loadPage(false);
       },
       { rootMargin: "600px" }
     );
@@ -175,42 +170,45 @@
     yearFrom = null;
     yearTo = null;
     sort = 3;
+    query = "";
     if (genreParam) goto("/catalog");
   }
 
   async function loadUhdMore(pages = 1) {
-    if (uhdMoreLoading || !uhdHasMore) return;
+    if (uhdMoreLoading) return;
     uhdMoreLoading = true;
+    uhdError = null;
     const seen = new Set(uhdItems.map((r) => r.id));
-    for (let i = 0; i < pages && uhdHasMore; i++) {
-      try {
+    try {
+      for (let i = 0; i < pages; i++) {
         const fresh = await apiUhdMore(uhdPage);
         uhdPage += 1;
-        if (!fresh.length && i > 6) {
-          /* пустые страницы бывают часто — не останавливаемся */
-        }
+        const newItems: Release[] = [];
         for (const r of fresh) {
           if (!seen.has(r.id)) {
             seen.add(r.id);
-            uhdItems.push(r);
+            newItems.push(r);
           }
         }
-      } catch {
-        uhdHasMore = false;
+        if (newItems.length) {
+          uhdItems = [...uhdItems, ...newItems];
+          break;
+        }
       }
+    } catch (e) {
+      uhdError = String(e);
+    } finally {
+      uhdMoreLoading = false;
     }
-    uhdMoreLoading = false;
   }
 
-  async function toggle4k() {
-    only4k = !only4k;
+  $effect(() => {
     if (only4k && !uhdLoaded) {
       uhdLoading = true;
       uhdLoaded = true;
-      await loadUhdMore(8);
-      uhdLoading = false;
+      void loadUhdMore(8).finally(() => { uhdLoading = false; });
     }
-  }
+  });
 
   const filtered = $derived.by(() => {
     const src = only4k ? uhdItems : items;
@@ -228,81 +226,87 @@
   <h1>Каталог</h1>
 
   <div class="filters">
-    <input class="search" type="text" placeholder="Поиск по названию…" bind:value={query} />
-    <select bind:value={statusId}>
-      <option value={null}>Любой статус</option>
-      <option value={1}>Завершён</option>
-      <option value={2}>Выходит</option>
-      <option value={3}>Анонс</option>
-    </select>
-    <select bind:value={categoryId}>
-      <option value={null}>Любой тип</option>
-      <option value={1}>Сериал</option>
-      <option value={2}>Фильм</option>
-      <option value={3}>OVA</option>
-      <option value={6}>Спешл</option>
-    </select>
-    <div class="year">
-      <select bind:value={yearFrom}>
-        <option value={null}>Год от</option>
-        {#each YEARS as y (y)}<option value={y}>{y}</option>{/each}
+    <input
+      class="search"
+      type="search"
+      placeholder="Поиск по загруженным тайтлам…"
+      aria-label="Поиск по загруженным тайтлам"
+      bind:value={query}
+    />
+    {#if !only4k}
+      <select aria-label="Статус" bind:value={statusId}>
+        <option value={null}>Любой статус</option>
+        <option value={1}>Завершён</option>
+        <option value={2}>Выходит</option>
+        <option value={3}>Анонс</option>
       </select>
-      <span class="dash">—</span>
-      <select bind:value={yearTo}>
-        <option value={null}>до</option>
-        {#each YEARS as y (y)}<option value={y}>{y}</option>{/each}
+      <select aria-label="Тип" bind:value={categoryId}>
+        <option value={null}>Любой тип</option>
+        <option value={1}>Сериал</option>
+        <option value={2}>Фильм</option>
+        <option value={3}>OVA</option>
+        <option value={6}>Спешл</option>
       </select>
-    </div>
+      <div class="year">
+        <select aria-label="Год от" bind:value={yearFrom}>
+          <option value={null}>Год от</option>
+          {#each YEARS as y (y)}<option value={y}>{y}</option>{/each}
+        </select>
+        <span class="dash">—</span>
+        <select aria-label="Год до" bind:value={yearTo}>
+          <option value={null}>до</option>
+          {#each YEARS as y (y)}<option value={y}>{y}</option>{/each}
+        </select>
+      </div>
+    {/if}
   </div>
 
   <div class="genres scroll-x">
     {#if !mobilePlatform}
-      <button class="chip chip-4k" class:active={only4k} onclick={toggle4k}>
+      <button class="chip chip-4k" class:active={only4k} aria-pressed={only4k} onclick={() => (only4k = !only4k)}>
         {uhdLoading ? "4K…" : "4K"}
       </button>
     {/if}
-    {#each GENRES as g (g)}
-      <button class="chip" class:active={genres.includes(g)} onclick={() => toggleGenre(g)}>
-        {g}
-      </button>
-    {/each}
-  </div>
-
-  <div class="sortrow">
-    <div class="sorts">
-      {#each SORTS as s (s.v)}
-        <button class="chip" class:active={sort === s.v} onclick={() => (sort = s.v)}>
-          {s.label}
+    {#if !only4k}
+      {#each GENRES as g (g)}
+        <button class="chip" class:active={genres.includes(g)} aria-pressed={genres.includes(g)} onclick={() => toggleGenre(g)}>
+          {g}
         </button>
       {/each}
-    </div>
-    {#if activeFilters.length}
-      <button class="reset" onclick={resetAll}>Сбросить всё ✕</button>
     {/if}
   </div>
 
-  {#if activeFilters.length}
-    <div class="active-genres">
-      {#each activeFilters as f, i (i)}
-        <span class="chip active">
-          {f.label}
-          <button onclick={f.clear} aria-label="Убрать фильтр">✕</button>
-        </span>
-      {/each}
+  {#if !only4k}
+    <div class="sortrow">
+      <div class="sorts">
+        {#each SORTS as s (s.v)}
+          <button class="chip" class:active={sort === s.v} aria-pressed={sort === s.v} onclick={() => (sort = s.v)}>
+            {s.label}
+          </button>
+        {/each}
+      </div>
+      {#if activeFilters.length || sort !== 3 || query}
+        <button class="reset" onclick={resetAll}>Сбросить всё ✕</button>
+      {/if}
     </div>
+
+    {#if activeFilters.length}
+      <div class="active-genres">
+        {#each activeFilters as f, i (i)}
+          <span class="chip active">
+            {f.label}
+            <button onclick={f.clear} aria-label="Убрать фильтр {f.label}">✕</button>
+          </span>
+        {/each}
+      </div>
+    {/if}
   {/if}
 
-  {#if loading}
+  {#if only4k ? uhdLoading : loading}
     <div class="grid">
       {#each Array(18) as _, i (i)}
         <div class="skeleton sk"></div>
       {/each}
-    </div>
-  {:else if error}
-    <div class="error glass">
-      <p>Ошибка загрузки</p>
-      <code>{error}</code>
-      <button class="pill accent" onclick={() => load(true)}>Повторить</button>
     </div>
   {:else}
     <div class="grid">
@@ -310,23 +314,39 @@
         <Card {r} />
       {/each}
     </div>
-    {#if filtered.length === 0}
+    {#if filtered.length === 0 && !(only4k ? uhdError : error)}
       <p class="empty">Ничего не найдено</p>
     {/if}
     {#if only4k}
+      {#if uhdError}
+        <div class="error glass" role="alert">
+          <p>Не удалось загрузить тайтлы 4K</p>
+          <code>{uhdError}</code>
+        </div>
+      {/if}
       <div class="uhd-more">
         <button class="pill accent" onclick={() => loadUhdMore(10)} disabled={uhdMoreLoading}>
-          {uhdMoreLoading ? "Ищу…" : "Показать ещё"}
+          {uhdMoreLoading ? "Ищу…" : uhdError ? "Повторить" : "Показать ещё"}
         </button>
       </div>
-    {/if}
-    <div bind:this={sentinel} class="sentinel">
-      {#if loadingMore}
-        <span class="spin"></span>
-      {:else if !hasMore}
-        <span class="end">Это все результаты</span>
+    {:else}
+      {#if error}
+        <div class="error glass" role="alert">
+          <p>Не удалось загрузить каталог</p>
+          <code>{error}</code>
+          <button class="pill accent" onclick={() => loadPage(nextPage === 1)}>Повторить</button>
+        </div>
       {/if}
-    </div>
+      <div bind:this={sentinel} class="sentinel">
+        {#if loadingMore}
+          <span class="spin" aria-label="Загрузка"></span>
+        {:else if !error && !hasMore && filtered.length}
+          <span>Это все результаты</span>
+        {:else if !error && hasMore}
+          <button class="pill ghost" onclick={() => loadPage(false)}>Показать ещё</button>
+        {/if}
+      </div>
+    {/if}
   {/if}
 </div>
 

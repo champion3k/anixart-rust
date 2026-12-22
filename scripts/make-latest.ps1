@@ -6,8 +6,7 @@ $conf = Get-Content (Join-Path $root "src-tauri\tauri.conf.json") -Raw | Convert
 $version = $conf.version
 $repo = "champion3k/anixart-rust"
 
-$setup = Get-ChildItem (Join-Path $root "src-tauri\target\release\bundle\nsis") -Filter "*setup.exe" |
-  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$setup = Get-Item -LiteralPath (Join-Path $root "src-tauri\target\release\bundle\nsis\Anix_${version}_x64-setup.exe") -ErrorAction SilentlyContinue
 if (!$setup) { throw "Установщик не найден. Сначала запусти npm run tauri:release" }
 
 $sigPath = "$($setup.FullName).sig"
@@ -27,6 +26,6 @@ $manifest = [ordered]@{
 }
 
 $out = Join-Path $root "src-tauri\target\release\bundle\nsis\latest.json"
-$manifest | ConvertTo-Json -Depth 6 | Set-Content $out -Encoding UTF8
+[System.IO.File]::WriteAllText($out, ($manifest | ConvertTo-Json -Depth 6), [System.Text.UTF8Encoding]::new($false))
 Write-Output "latest.json: $out"
 Write-Output "Загрузи в релиз v${version}: $($setup.Name), $($setup.Name).sig, latest.json"

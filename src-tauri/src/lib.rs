@@ -632,8 +632,7 @@ async fn api_dl_remove(
     id: u64,
     delete_files: bool,
 ) -> Result<(), String> {
-    state.dl.remove(id, delete_files);
-    Ok(())
+    state.dl.remove(id, delete_files)
 }
 
 #[tauri::command]
@@ -641,9 +640,10 @@ async fn api_dl_offline(state: tauri::State<'_, AppState>, id: u64) -> Result<Va
     let jobs = state.dl.list();
     let job = jobs.iter().find(|j| j.id == id).ok_or("задача не найдена")?;
     match &job.state {
-        downloads::JobState::Done { path, .. } => {
+        downloads::JobState::Done { path, .. } if std::path::Path::new(path).is_file() => {
             Ok(json!({ "url": proxy::file_url(path), "path": path }))
         }
+        downloads::JobState::Done { .. } => Err("Скачанный файл не найден".into()),
         _ => Err("загрузка не завершена".into()),
     }
 }
@@ -657,7 +657,7 @@ async fn api_dl_dir(state: tauri::State<'_, AppState>) -> Result<String, String>
 async fn api_dl_open(state: tauri::State<'_, AppState>, id: u64) -> Result<(), String> {
     let jobs = state.dl.list();
     let job = jobs.iter().find(|j| j.id == id).ok_or("задача не найдена")?;
-    let dir = state.dl.root().join(job.release_id.to_string());
+    let dir = state.dl.job_dir(job.release_id, id);
     tauri_plugin_opener::open_path(dir.to_string_lossy().into_owned(), None::<&str>)
         .map_err(|e| e.to_string())
 }

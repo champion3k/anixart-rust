@@ -69,7 +69,7 @@
       if (res.code !== 0 || !res.profile) {
         error = "Неверный логин или пароль";
       } else {
-        auth.setProfile(res.profile.login ?? login, res.profile.id, res.profile.avatar);
+        auth.setProfile(res.profile.login ?? login, res.profile.id ?? null, res.profile.avatar);
         localStorage.removeItem("anix.guest");
       }
     } catch (err) {

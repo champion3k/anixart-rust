@@ -1,5 +1,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
+  import { page } from "$app/state";
+  import { onMount } from "svelte";
   import {
     apiAniboomFind,
     apiAniboomByRelease,
@@ -135,12 +137,16 @@
 
   /* ── загрузки ── */
   let dlJobs = $state<DownloadJob[]>([]);
-  const localDone = $derived(dlJobs.filter((j) => j.releaseId === releaseId && j.status.status === "done"));
-  const curPosition = $derived(mode === "api" ? current?.position : abEpisode);
-  const localForCurrent = $derived(localDone.find((j) => j.position === curPosition));
+  let localId = $state<number | null>(null);
+  const localDone = $derived(
+    dlJobs.filter((j) => j.releaseId === releaseId && j.status.status === "done")
+      .sort((a, b) => a.position - b.position || a.id - b.id)
+  );
+  const localForCurrent = $derived(localDone.find((j) => j.id === localId));
 
   const entry = $derived(player);
   const current = $derived(mode === "api" ? episodes[epIndex] ?? null : null);
+  const curPosition = $derived(mode === "api" ? current?.position : abEpisode);
 
   function readProgress(rid: number): { mode?: string; typeId: number; sourceId: number; position: number; name: string } | null {
     try {
@@ -170,13 +176,14 @@
   function tcKey(): string {
     if (mode === "api" && entry && current) return `api:${entry.typeId}:${entry.sourceId}:${current.position}`;
     if (mode === "aniboom") return `ab:${abVoices[abVoiceIdx]?.translation ?? 0}:${abEpisode}`;
-    return "local";
+    return `local:${releaseId}:${localId}`;
   }
 
   /* ── hls ── */
   let hlsInstance: any = null;
   let videoEl = $state<HTMLVideoElement | null>(null);
   let hlsGen = 0;
+  let resolveGen = 0;
 
   function detachHls() {
     hlsGen++;
@@ -186,28 +193,27 @@
     }
   }
 
-  async function attachVideo(url: string, opts?: { resumeSec?: number | null }) {
+  async function attachVideo(url: string, isHls: boolean, resumeSec?: number | null) {
     const el = videoEl;
     if (!el) return;
     detachHls();
     el.crossOrigin = "anonymous";
     qualities = [];
-    skipMarks = null;
-    const isHls = url.includes(".m3u8");
+    quality = "auto";
     const myGen = hlsGen;
     if (isHls) {
       try {
         const HlsMod = (await import("hls.js")).default;
         if (myGen !== hlsGen) return;
         if (HlsMod.isSupported()) {
-          const startPos = opts?.resumeSec && opts.resumeSec > 0 ? opts.resumeSec : 0;
+          const startPos = resumeSec && resumeSec > 0 ? resumeSec : 0;
           const hls = new HlsMod({ enableWorker: true, startPosition: startPos });
           const applyStart = () => {
             if (myGen !== hlsGen) return;
             const d = el.duration;
             if (!Number.isFinite(d) || d <= 0) return;
-            if (opts?.resumeSec && opts.resumeSec < d * 0.9) {
-              el.currentTime = Math.min(opts.resumeSec, Math.max(0, d - 5));
+            if (resumeSec && resumeSec < d * 0.9) {
+              el.currentTime = Math.min(resumeSec, Math.max(0, d - 5));
             } else {
               el.currentTime = 0;
             }
@@ -246,11 +252,11 @@
       }
     }
     el.src = url;
-    if (opts?.resumeSec) {
+    if (resumeSec) {
       el.addEventListener("loadedmetadata", () => {
         if (myGen !== hlsGen) return;
         if (Number.isFinite(el.duration) && el.duration > 0)
-          el.currentTime = opts.resumeSec! > el.duration * 0.9 ? 0 : Math.min(opts.resumeSec!, Math.max(0, el.duration - 5));
+          el.currentTime = resumeSec > el.duration * 0.9 ? 0 : Math.min(resumeSec, Math.max(0, el.duration - 5));
       }, { once: true });
     }
     el.play().catch(() => {});
@@ -260,26 +266,13 @@
     sourceKind = "video";
     videoUrl = url;
     skipMarks = skip ?? null;
-    // подождать, пока videoEl появится в DOM (sourceKind сменился)
-    await new Promise((r) => requestAnimationFrame(r));
-    if (kind === "hls") {
-      await attachVideo(url, { resumeSec });
-    } else {
-      detachHls();
-      const el = videoEl;
-      if (el) {
-        el.src = url;
-        if (resumeSec) {
-          el.addEventListener("loadedmetadata", () => {
-            if (Number.isFinite(el.duration) && el.duration > 0) el.currentTime = Math.min(resumeSec, el.duration - 5);
-          }, { once: true });
-        }
-        el.play().catch(() => {});
-      }
-    }
+    await attachVideo(url, kind === "hls", resumeSec);
   }
 
   function playIframe(url: string) {
+    resolveGen++;
+    resolving = false;
+    videoEl?.pause();
     sourceKind = "iframe";
     iframeUrl = url;
     detachHls();
@@ -287,14 +280,18 @@
 
   /* ── Kodik через наш плеер ── */
   async function playEpisodeNative() {
-    if (!current?.url) return;
+    const url = current?.url;
+    if (!url) return;
+    const request = ++resolveGen;
+    const isCurrent = () => request === resolveGen && mode === "api" && current?.url === url;
+    const tc = tcGet(tcKey());
+    const resumeSec = resumePrompt === null && tc && tc.sec > 30 ? tc.sec : null;
     resolving = true;
+    videoEl?.pause();
     error = null;
     try {
-      const key = tcKey();
-      const tc = tcGet(key);
-      const resumeSec = resumePrompt === null && tc && tc.sec > 30 ? tc.sec : null;
-      const r = await apiKodikResolve(current.url);
+      const r = await apiKodikResolve(url);
+      if (!isCurrent()) return;
       if (r.hlsUrl) {
         await playNative(r.hlsUrl, "hls", r.skip ?? null, resumeSec);
       } else if (r.mp4Url) {
@@ -303,11 +300,14 @@
         throw new Error("поток не найден");
       }
     } catch (e) {
+      if (!isCurrent()) return;
       // фолбэк: их iframe — попытка повторного резолва (WAF/сеть нестабильны)
       console.warn("[watch] native resolve failed → retry once", e);
       try {
         await new Promise((r) => setTimeout(r, 1500));
-        const r2 = await apiKodikResolve(current.url);
+        if (!isCurrent()) return;
+        const r2 = await apiKodikResolve(url);
+        if (!isCurrent()) return;
         if (r2.hlsUrl) {
           await playNative(r2.hlsUrl, "hls", r2.skip ?? null, resumeSec);
           resolving = false;
@@ -319,10 +319,12 @@
           return;
         }
       } catch { /* не спасло */ }
-      playIframe(current.url);
+      if (!isCurrent()) return;
+      playIframe(url);
       error = "Наш плеер не смог открыть поток — включился веб-плеер Kodik. Попробуй сменить серию/озвучку или повтори позже.";
+    } finally {
+      if (request === resolveGen) resolving = false;
     }
-    resolving = false;
   }
 
   /* ── api ── */
@@ -570,21 +572,38 @@
 
   /* ── локально ── */
   async function playLocal(id: number) {
+    const request = ++resolveGen;
+    resolving = true;
+    videoEl?.pause();
+    error = null;
     try {
       const o = await apiDlOffline(id);
+      if (request !== resolveGen) return;
+      if (!o.url) throw new Error("Скачанный файл недоступен");
+      localId = id;
       mode = "local";
+      resumePrompt = null;
       const tc = tcGet(tcKey());
       await playNative(o.url, o.url.includes(".m3u8") ? "hls" : "mp4", null, tc && tc.sec > 30 ? tc.sec : null);
     } catch (e) {
-      error = String(e);
+      if (request === resolveGen) error = String(e);
+    } finally {
+      if (request === resolveGen) resolving = false;
     }
   }
 
-  $effect(() => {
-    if (mode !== "local") return;
-    const job = localForCurrent;
-    if (job) void playLocal(job.id);
-  });
+  async function openDownloadedSeries(id: number) {
+    mode = "local";
+    try {
+      dlJobs = await apiDlList();
+      if (!localDone.some((job) => job.id === id)) throw new Error("Скачанная серия не найдена");
+      await playLocal(id);
+    } catch (e) {
+      error = String(e);
+    } finally {
+      loading = false;
+    }
+  }
 
   /* ── контролы ── */
   function togglePlay() {
@@ -636,8 +655,8 @@
     if (mode === "api" && epIndex < episodes.length - 1) pickEpisode(epIndex + 1);
     else if (mode === "aniboom") abGo(1);
     else if (mode === "local") {
-      const idx = localDone.findIndex((j) => j.position === curPosition);
-      const next = localDone[idx + 1];
+      const idx = localDone.findIndex((j) => j.id === localId);
+      const next = idx >= 0 ? localDone[idx + 1] : undefined;
       if (next) void playLocal(next.id);
     }
   }
@@ -645,7 +664,7 @@
   function hasNext(): boolean {
     if (mode === "api") return epIndex < episodes.length - 1;
     if (mode === "aniboom") return abEpisode < abEpisodesCount;
-    const idx = localDone.findIndex((j) => j.position === curPosition);
+    const idx = localDone.findIndex((j) => j.id === localId);
     return idx >= 0 && idx < localDone.length - 1;
   }
 
@@ -724,7 +743,7 @@
 
     if (resumePrompt && currentTime > 30) resumePrompt = null;
 
-    if (currentTime > 3 && duration > 0 && !modeSwitching) {
+    if (currentTime > 3 && duration > 0 && !resolving && !modeSwitching) {
       const now = Date.now();
       if (now - lastSave > 15000) {
         lastSave = now;
@@ -985,19 +1004,20 @@
     if (mode === "aniboom" && abStream) writeProgress();
   });
 
-  $effect(() => {
-    load();
+  onMount(() => {
+    const download = page.url.searchParams.get("download");
+    if (download === null) void load();
+    else void openDownloadedSeries(Number(download));
+    return () => {
+      resolveGen++;
+      detachHls();
+    };
   });
 
-  const hasNextDerived = $derived.by(() => {
-    if (mode === "api") return epIndex < episodes.length - 1;
-    if (mode === "aniboom") return abEpisode < abEpisodesCount;
-    const idx = localDone.findIndex((j) => j.position === curPosition);
-    return idx >= 0 && idx < localDone.length - 1;
-  });
+  const hasNextDerived = $derived(hasNext());
 
   const label = $derived(
-    mode === "api" ? current?.name : `${abEpisode} серия`
+    mode === "local" ? localForCurrent?.episodeName : mode === "api" ? current?.name : `${abEpisode} серия`
   );
 </script>
 
@@ -1005,13 +1025,23 @@
 
 <div class="watch" class:fs={fullscreen}>
   <div class="stage" onwheel={onWheelRate}>
+    <video
+      bind:this={videoEl}
+      ontimeupdate={onTimeUpdate}
+      onplay={syncPaused}
+      onpause={syncPaused}
+      onended={onEnded}
+      playsinline
+      hidden={loading || resolving || sourceKind === "iframe" || !videoUrl}
+      class:a4k-hide={a4kActive}
+    ></video>
     {#if loading || resolving}
       <div class="center"><span class="spin big"></span></div>
-    {:else if error && sourceKind === "iframe" && !iframeUrl}
+    {:else if error && !iframeUrl && !videoUrl}
       <div class="center err glass">
         <p>Ошибка плеера</p>
         <code>{error}</code>
-        <a class="pill ghost" href="/release/{releaseId}">← К тайтлу</a>
+        <a class="pill ghost" href={mode === "local" ? "/downloads" : `/release/${releaseId}`}>← {mode === "local" ? "К загрузкам" : "К тайтлу"}</a>
       </div>
     {:else if sourceKind === "iframe"}
       <iframe
@@ -1021,15 +1051,6 @@
         allowfullscreen
       ></iframe>
     {:else}
-      <video
-        bind:this={videoEl}
-        ontimeupdate={onTimeUpdate}
-        onplay={syncPaused}
-        onpause={syncPaused}
-        onended={onEnded}
-        playsinline
-        class:a4k-hide={a4kActive}
-      ></video>
       <canvas bind:this={canvasEl} class="a4k-canvas" class:on={a4kActive} class:off={!a4kActive}></canvas>
       {#if ps.stats}
         <div class="stats glass">
@@ -1071,11 +1092,11 @@
 
     {#if !loading}
       <div class="top">
-        <a class="tbtn" href="/release/{releaseId}" title="К тайтлу">
+        <a class="tbtn" href={mode === "local" ? "/downloads" : `/release/${releaseId}`} title={mode === "local" ? "К загрузкам" : "К тайтлу"}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="m15 6-6 6 6 6" /></svg>
         </a>
         <div class="tinfo">
-          <span class="tt">{release ? title(release) : ""}</span>
+          <span class="tt">{release ? title(release) : localForCurrent?.releaseTitle ?? ""}</span>
           <span class="te">{label}{sourceKind === "video" ? "" : " · веб-плеер"}</span>
         </div>
         <button class="tbtn" onclick={onFullscreen} title="Полный экран (F)">
@@ -1085,7 +1106,7 @@
     {/if}
   </div>
 
-  {#if !loading && sourceKind === "video"}
+  {#if !loading && !resolving && sourceKind === "video" && videoUrl}
     <Controls
       bind:paused
       bind:muted={ps.muted}
@@ -1097,7 +1118,7 @@
       {buffered}
       {quality}
       {qualities}
-      {skipMarks}
+      skip={skipMarks}
       hasNext={hasNextDerived}
       bind:alwaysOnTop
       onTogglePlay={togglePlay}
@@ -1271,12 +1292,12 @@
               {#if job && (job.status.status === "running" || job.status.status === "queued")}
                 <div class="dlrun">
                   <ProgressRing
-                    value={job.status.total > 0 ? Math.round((job.status.done / job.status.total) * 100) : 0}
+                    value={job.status.status === "running" && job.status.total > 0 ? Math.round((job.status.done / job.status.total) * 100) : 0}
                     state={job.status.status === "running" ? "running" : "queued"}
                     size={34}
                     stroke={3}
                   />
-                  <span class="chip">⬇ {job.status.label}</span>
+                  <span class="chip">⬇ {job.status.status === "running" ? job.status.label : "В очереди"}</span>
                 </div>
               {:else if job && job.status.status === "done"}
                 <button class="pill accent small" onclick={() => job && void playLocal(job.id)}>▶ Скачано</button>
@@ -1299,7 +1320,7 @@
               else { void enableAniboom(); }
             }}
           >
-            <option value="api" disabled={players.length <= 1}>Плеер: {entry ? `${entry.sourceName}` : "API"}</option>
+            <option value="api" disabled={!players.length}>Плеер: {entry ? entry.sourceName : "API"}</option>
             <option value="aniboom" disabled={!aniboomId}>AniBoom{aniboomId ? "" : " (не найден)"}</option>
             {#if localDone.length}
               <option value="local">Локально ({localDone.length})</option>

@@ -33,6 +33,8 @@ export interface Release {
   screenshot_images?: string[];
   screenshot_animations?: (string | null)[];
   is_play_disabled?: boolean;
+  last_view_timestamp?: number;
+  your_vote?: number;
 }
 
 export interface Rail {

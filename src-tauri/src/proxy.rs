@@ -227,17 +227,18 @@ async fn file_route(Query(params): Query<HashMap<String, String>>, headers: Head
     let Some(p) = params.get("p") else {
         return (StatusCode::BAD_REQUEST, "missing p").into_response();
     };
-    let root = ROOT.get().cloned().unwrap_or_default();
+    let Some(root) = ROOT.get().and_then(|root| Path::new(root).canonicalize().ok()) else {
+        return (StatusCode::NOT_FOUND, "downloads directory unavailable").into_response();
+    };
     let path = std::path::PathBuf::from(p);
-    let ok = path
-        .canonicalize()
-        .map(|c| c.to_string_lossy().starts_with(&root))
-        .unwrap_or(false);
-    if !ok {
+    let Ok(path) = path.canonicalize() else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    if !path.starts_with(root) {
         return (StatusCode::FORBIDDEN, "bad path").into_response();
     }
 
-    let data = match tokio::fs::read(&path).await {
+    let mut data = match tokio::fs::read(&path).await {
         Ok(d) => d,
         Err(_) => return (StatusCode::NOT_FOUND, "not found").into_response(),
     };
@@ -249,6 +250,28 @@ async fn file_route(Query(params): Query<HashMap<String, String>>, headers: Head
         "webm" => "video/webm",
         _ => "application/octet-stream",
     };
+    if ct == "application/vnd.apple.mpegurl" {
+        let Some(dir) = path.parent() else {
+            return (StatusCode::NOT_FOUND, "not found").into_response();
+        };
+        let Ok(playlist) = std::str::from_utf8(&data) else {
+            return (StatusCode::UNPROCESSABLE_ENTITY, "invalid playlist").into_response();
+        };
+        let mut rewritten = String::new();
+        for line in playlist.lines() {
+            if line.is_empty() || line.starts_with('#') {
+                rewritten.push_str(line);
+            } else {
+                let segment = Path::new(line);
+                if segment.file_name() != Some(segment.as_os_str()) {
+                    return (StatusCode::UNPROCESSABLE_ENTITY, "invalid segment").into_response();
+                }
+                rewritten.push_str(&file_url(&dir.join(segment).to_string_lossy()));
+            }
+            rewritten.push('\n');
+        }
+        data = rewritten.into_bytes();
+    }
 
     let total = data.len() as u64;
     let mut status = StatusCode::OK;
@@ -266,8 +289,8 @@ async fn file_route(Query(params): Query<HashMap<String, String>>, headers: Head
             let end: u64 = c
                 .get(2)
                 .and_then(|m| m.as_str().parse().ok())
-                .map(|e: u64| e.min(total - 1))
-                .unwrap_or(total - 1);
+                .map(|e: u64| e.min(total.saturating_sub(1)))
+                .unwrap_or(total.saturating_sub(1));
             if start < total && start <= end {
                 let slice = &data[start as usize..=(end as usize)];
                 out_headers.insert(

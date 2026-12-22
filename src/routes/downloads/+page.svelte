@@ -1,32 +1,62 @@
 <script lang="ts">
-  import { apiDlCancel, apiDlList, apiDlOpen, apiDlRemove, type DownloadJob } from "$lib/api";
+  import { onMount } from "svelte";
+  import { apiDlCancel, apiDlDir, apiDlList, apiDlOpen, apiDlRemove, type DownloadJob } from "$lib/api";
   import ProgressRing from "$lib/components/ProgressRing.svelte";
 
   let jobs = $state<DownloadJob[]>([]);
   let loading = $state(true);
   let dir = $state("");
+  let listError = $state<string | null>(null);
+  let actionError = $state<string | null>(null);
+  let pending = $state<number | null>(null);
+  let refreshing = false;
+  let listRequest = 0;
 
-  async function load() {
+  async function load(force = false) {
+    if (refreshing && !force) return;
+    const request = ++listRequest;
+    refreshing = true;
     try {
-      jobs = await apiDlList();
-    } catch {
-      /* ignore */
+      const currentJobs = await apiDlList();
+      if (request !== listRequest) return;
+      jobs = currentJobs;
+      listError = null;
+    } catch (e) {
+      if (request === listRequest) listError = String(e);
+    } finally {
+      if (request === listRequest) {
+        refreshing = false;
+        loading = false;
+      }
     }
-    loading = false;
   }
 
-  $effect(() => {
-    load();
-    void dir;
+  onMount(() => {
+    void load();
+    void apiDlDir().then((path) => { dir = path; }).catch(() => {});
   });
 
-  // поллинг, пока есть активные задачи
   $effect(() => {
     const active = jobs.some((j) => j.status.status === "running" || j.status.status === "queued");
     if (!active) return;
-    const t = setInterval(load, 1200);
+    const t = setInterval(() => {
+      if (pending === null) void load();
+    }, 1200);
     return () => clearInterval(t);
   });
+
+  async function run(id: number, action: () => Promise<void>, refresh = false) {
+    pending = id;
+    actionError = null;
+    try {
+      await action();
+      if (refresh) await load(true);
+    } catch (e) {
+      actionError = String(e);
+    } finally {
+      pending = null;
+    }
+  }
 
   function pct(j: DownloadJob): number | null {
     if (j.status.status === "running" && j.status.total > 0) {
@@ -46,12 +76,20 @@
 
 <div class="downloads">
   <h1>Загрузки</h1>
-  <div class="dir">Папка: <code>{dir || "~\\Videos\\Anix"}</code></div>
+  {#if dir}<div class="dir">Папка: <code>{dir}</code></div>{/if}
+
+  {#if listError}
+    <div class="notice" role="alert">
+      <span>Не удалось обновить загрузки. {listError}</span>
+      <button class="pill ghost small" onclick={() => load()}>Повторить</button>
+    </div>
+  {/if}
+  {#if actionError}<p class="notice" role="alert">{actionError}</p>{/if}
 
   {#if loading}
     <div class="glass block"><span class="spin"></span></div>
   {:else if jobs.length === 0}
-    <p class="empty">Пока ничего не скачано. Кнопка «⬇» — в плеере рядом с серией.</p>
+    {#if !listError}<p class="empty">Пока ничего не скачано. Кнопка «⬇» — в плеере рядом с серией.</p>{/if}
   {:else}
     {#each jobs as j (j.id)}
       <div class="glass job">
@@ -73,7 +111,7 @@
               {stateLabel[j.status.status]} · {j.status.label}
               {#if j.quality > 0}· {j.quality}p{/if}
             {:else if j.status.status === "done"}
-              {stateLabel.done} · {j.status.path.split("\\").pop()}
+              {stateLabel.done} · {j.status.path.split(/[\\/]/).pop()}
             {:else if j.status.status === "failed"}
               <span class="err">{j.status.message}</span>
             {:else}
@@ -83,13 +121,13 @@
         </div>
         <div class="btns">
           {#if j.status.status === "done"}
-            <a class="pill accent small" href="/release/{j.releaseId}/watch">Смотреть</a>
-            <button class="pill ghost small" onclick={() => apiDlOpen(j.id)}>Папка</button>
-            <button class="pill ghost small danger" onclick={() => { apiDlRemove(j.id, true); load(); }}>Удалить</button>
+            <a class="pill accent small" href="/release/{j.releaseId}/watch?download={j.id}">Смотреть</a>
+            <button class="pill ghost small" disabled={pending !== null} onclick={() => run(j.id, () => apiDlOpen(j.id))}>Папка</button>
+            <button class="pill ghost small danger" disabled={pending !== null} onclick={() => run(j.id, () => apiDlRemove(j.id, true), true)}>Удалить</button>
           {:else if j.status.status === "running" || j.status.status === "queued"}
-            <button class="pill ghost small danger" onclick={() => { apiDlCancel(j.id); load(); }}>Отмена</button>
+            <button class="pill ghost small danger" disabled={pending !== null} onclick={() => run(j.id, () => apiDlCancel(j.id), true)}>Отмена</button>
           {:else}
-            <button class="pill ghost small danger" onclick={() => { apiDlRemove(j.id, true); load(); }}>Убрать</button>
+            <button class="pill ghost small danger" disabled={pending !== null} onclick={() => run(j.id, () => apiDlRemove(j.id, true), true)}>Убрать</button>
           {/if}
         </div>
       </div>
@@ -142,19 +180,10 @@
   .err {
     color: #ff6b81;
   }
-  .bar {
-    height: 6px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--text) 10%, transparent);
-    margin-top: 8px;
-    overflow: hidden;
-  }
-  .bar span {
-    display: block;
-    height: 100%;
-    background: var(--accent-grad);
-    border-radius: 999px;
-    transition: width 0.3s ease;
+  .notice {
+    color: #ff6b81;
+    margin-bottom: 12px;
+    overflow-wrap: anywhere;
   }
   .btns {
     display: flex;
